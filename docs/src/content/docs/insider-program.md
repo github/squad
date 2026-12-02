@@ -18,14 +18,15 @@ The Insider Program gives you continuous access to development builds of Squad. 
 ## How It Works
 
 Insider builds are published from the `dev` branch through a manual workflow
-dispatch. Each run creates an immutable GitHub prerelease, publishes npm
-`insider`, and updates the `squad-insider` Homebrew cask. WinGet publication is
-currently on hold, so the `bradygaster.Squad.Insider` package is not available
-from WinGet. There is no separate `insider` branch — `dev` is the single source
-of truth for all development.
+dispatch. Each run creates an immutable GitHub prerelease with standalone
+archives and publishes npm `insider`. The insider workflow does not currently
+publish Homebrew or WinGet packages, so the `squad-insider` Homebrew cask and
+the `bradygaster.Squad.Insider` WinGet package are not currently available.
+There is no separate `insider` branch — `dev` is the single source of truth for
+all development.
 
 ```
-dev (development)       → insider prerelease + npm/Homebrew (on demand)
+dev (development)       → insider prerelease + npm (on demand)
 dev (release candidate) → preview prerelease + npm/Homebrew/WinGet (on demand)
 main (stable)           → stable release + npm/Homebrew/WinGet (automatic)
 ```
@@ -39,18 +40,14 @@ merges `dev` directly into `main`.
 
 ### Install Insider Build
 
-Choose one method:
-
 ```bash
 npm install -g @bradygaster/squad-cli@insider
-
-brew tap bradygaster/squad
-brew install --cask squad-insider
 ```
 
-The npm `insider` tag is currently available. WinGet Insider is not currently
-published, so `winget install --id bradygaster.Squad.Insider --exact` will not
-find a package.
+The npm `insider` tag is currently available. Homebrew and WinGet insider
+packages are not currently published, so `brew install --cask squad-insider`
+and `winget install --id bradygaster.Squad.Insider --exact` will not find a
+package.
 
 ### Upgrade Existing Repo to Insider
 
@@ -59,8 +56,7 @@ npm install -g @bradygaster/squad-cli@insider
 squad upgrade
 ```
 
-For Homebrew, upgrade the `squad-insider` cask, then run `squad upgrade`.
-WinGet Insider is not currently published.
+Homebrew and WinGet insider packages are not currently published.
 
 This updates Squad-owned files (`squad.agent.md`, workflows, templates) to the latest insider build. Your `.squad/` team state (agents, decisions, casting, history) is always preserved.
 
@@ -115,9 +111,6 @@ Want to go back to stable releases?
 npm install -g @bradygaster/squad-cli@latest
 ```
 
-Homebrew users switch from `squad-insider` to `squad`. Uninstall the insider
-package first because each channel provides the same `squad` command.
-
 Your `.squad/` state is safe — it works with any version.
 
 ---
@@ -135,7 +128,7 @@ Your `.squad/` state is safe — it works with any version.
 ### Q: How often do insider builds update?
 
 **A:** Whenever maintainers trigger the insider publish workflow from `dev`.
-Upgrade through npm or Homebrew to fetch the latest snapshot.
+Upgrade through npm to fetch the latest snapshot.
 
 ### Q: Will my team state be preserved?
 
@@ -149,9 +142,6 @@ Upgrade through npm or Homebrew to fetch the latest snapshot.
 npm install -g @bradygaster/squad-cli@latest   # Back to stable
 squad upgrade                                   # Apply stable version
 ```
-
-Homebrew users should uninstall the insider package, install the stable
-package, and then run `squad upgrade`.
 
 Then [report the issue](https://github.com/github/squad/issues).
 
