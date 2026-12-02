@@ -63,11 +63,9 @@ brew install --cask squad-preview
 winget install --id bradygaster.Squad --exact
 ```
 
-Use the channel-specific package identifier for preview builds:
-
-```powershell
-winget install --id bradygaster.Squad.Preview --exact
-```
+The `bradygaster.Squad.Preview` package is not currently available in the
+Windows Package Manager community repository. For preview builds, use npm
+or a published Windows preview archive from GitHub Releases.
 
 WinGet updates become searchable after the Windows Package Manager community
 repository accepts the automated release pull request. If the package is not
@@ -76,10 +74,12 @@ found yet, use the direct Windows archive.
 Only one channel can own the `squad` command at a time. Uninstall the current
 Homebrew cask or WinGet package before switching channels.
 
-Insider builds are currently available through npm `insider` and GitHub
-prerelease archives. The insider workflow does not currently publish Homebrew
-or WinGet packages, so `squad-insider` and `bradygaster.Squad.Insider` are not
-available. See the [Insider Program](../insider-program.md).
+Check npm `insider` and GitHub prereleases for published Insider versions;
+neither guarantees a current development snapshot. As of December 2, 2026,
+npm `insider` resolves to stable `2.0.0`. The insider workflow does not currently
+publish Homebrew or WinGet packages, so `squad-insider` and
+`bradygaster.Squad.Insider` are not available.
+See the [Insider Program](../insider-program.md).
 
 ### Direct download
 
@@ -106,12 +106,13 @@ signing limitations.
 | npm | macOS, Linux, Windows | Yes | Node.js environments |
 | Install script | macOS, Linux | No | Verified command-line installation without npm |
 | Homebrew | macOS | No | Stable and preview upgrades |
-| WinGet | Windows | No | Stable and preview upgrades |
+| WinGet | Windows | No | Stable upgrades |
 | Direct archive | macOS, Linux, Windows | No | Mirrors, offline staging, and controlled deployment |
 
-The install script tracks stable releases. npm and direct GitHub assets support
-stable, preview, and insider channels. Homebrew and WinGet support stable and
-preview channels.
+The install script tracks stable releases. npm and direct GitHub assets provide
+published stable and prerelease versions; check the selected version before
+installing. Homebrew provides stable and preview casks. WinGet currently provides
+the stable package, not Preview or Insider packages.
 
 ## Verify the installation
 
@@ -170,7 +171,6 @@ Update the CLI through the same channel used to install it:
 | Homebrew | `brew upgrade --cask squad` |
 | Homebrew preview | `brew upgrade --cask squad-preview` |
 | WinGet | `winget upgrade --id bradygaster.Squad --exact` |
-| WinGet preview | `winget upgrade --id bradygaster.Squad.Preview --exact` |
 | Install script | Re-run the install script |
 | Direct archive | Download and unpack the newer release |
 
