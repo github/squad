@@ -10,11 +10,14 @@
  * - For two-layer, also syncs refs/notes/squad* namespaces
  * - Uses fast-forward-only semantics to avoid data loss on divergence
  * - Recursion guard via SQUAD_SYNC_ACTIVE env var
+ * - A linked project on a git backend keeps its state in the team repo (#2320), so
+ *   sync runs there, not in the project repo
  */
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import { resolveSquadState } from '@bradygaster/squad-sdk';
 
 const SQUAD_SYNC_ENV = 'SQUAD_SYNC_ACTIVE';
 const STATE_BRANCH_PREFIX = 'squad-state';
@@ -38,6 +41,24 @@ function detectBackend(cwd: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The repository whose squad-state branch and notes to sync. For a linked project
+ * (`teamRoot` in its config) on a git backend, the state lives in the team repo (#2320);
+ * resolving it also validates the team repo, and its error explains what to fix.
+ * Unlinked projects sync their own repository, as before.
+ */
+function stateRepoRoot(cwd: string, projectRoot: string): string {
+  let linked = false;
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(projectRoot, '.squad', 'config.json'), 'utf-8')) as { teamRoot?: unknown };
+    linked = typeof config.teamRoot === 'string' && config.teamRoot !== '' && config.teamRoot !== '.';
+  } catch {
+    linked = false;
+  }
+  if (!linked) return projectRoot;
+  return resolveSquadState(cwd)?.stateRepoRoot ?? projectRoot;
 }
 
 /**
@@ -239,9 +260,8 @@ export async function runSync(options: SyncOptions): Promise<void> {
 
   try {
     const cwd = options.cwd || process.cwd();
-    const repoRoot = getRepoRoot(cwd);
-    const remote = options.remote || resolveRemote(repoRoot);
-    const backend = detectBackend(repoRoot);
+    const projectRoot = getRepoRoot(cwd);
+    const backend = detectBackend(projectRoot);
     const quiet = options.quiet ?? false;
 
     // Skip sync for backends that don't need it
@@ -250,7 +270,10 @@ export async function runSync(options: SyncOptions): Promise<void> {
       return;
     }
 
-    if (!quiet) console.log(`squad sync: ${options.direction} (remote: ${remote}, backend: ${backend || 'orphan'})`);
+    const repoRoot = stateRepoRoot(cwd, projectRoot);
+    const remote = options.remote || resolveRemote(repoRoot);
+    const where = repoRoot === projectRoot ? '' : `, team repo: ${repoRoot}`;
+    if (!quiet) console.log(`squad sync: ${options.direction} (remote: ${remote}, backend: ${backend || 'orphan'}${where})`);
 
     if (options.direction === 'pull' || options.direction === 'both') {
       syncPull(repoRoot, remote, backend, quiet);

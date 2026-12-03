@@ -1005,6 +1005,12 @@ export interface SquadStateContext {
    * is already bound to it, so callers keep using this for project paths.
    */
   repoRoot: string;
+  /**
+   * The repository whose state branch and notes the backend reads and writes: the team repo
+   * for a linked team on a git backend, otherwise the same as `repoRoot`. `squad sync`
+   * pushes and pulls state here.
+   */
+  stateRepoRoot: string;
   /** StorageProvider backed by the active state backend — pass to SDK modules */
   storage: StorageProvider;
 }
@@ -1046,6 +1052,7 @@ export function resolveSquadState(startDir?: string, cliOverride?: StateBackendT
     const { type } = configuredStateBackend(paths.projectDir, cliOverride);
     if (type === 'orphan' || type === 'two-layer') {
       stateRepoRoot = linkedTeamRepoRoot(paths, type);
+      adoptPublishedStateBranch(stateRepoRoot, paths, type);
     }
   }
 
@@ -1062,7 +1069,7 @@ export function resolveSquadState(startDir?: string, cliOverride?: StateBackendT
     ? new FSStorageProvider(paths.teamSquadDir)
     : new StateBackendStorageAdapter(backend, paths.teamSquadDir);
 
-  return { paths, backend, repoRoot, storage: stateStorage };
+  return { paths, backend, repoRoot, stateRepoRoot, storage: stateStorage };
 }
 
 /**
@@ -1084,6 +1091,12 @@ function linkedTeamRepoRoot(paths: ResolvedSquadPaths, type: StateBackendType): 
   const squadDir = canonicalDir(paths.teamSquadDir);
   if (teamDir === null || squadDir === null || !storage.existsSync(teamDir) || !storage.isDirectorySync(teamDir)) {
     throw new Error(`${prefix}, but the team root does not exist or cannot be resolved. Check "teamRoot", ${fix}`);
+  }
+  // A stale teamRoot can name an existing repository that is not a team at all. Without its
+  // squad dir, the first state write would start a state branch in that unrelated repository.
+  if (!storage.existsSync(squadDir) || !storage.isDirectorySync(squadDir)) {
+    throw new Error(`${prefix}, but there is no team squad directory at ${paths.teamSquadDir}. ` +
+      `Check that "teamRoot" points at the team repo or its .squad directory, ${fix}`);
   }
 
   // The team repo, and the squad dir it should contain. A link may move the team as a whole
@@ -1116,6 +1129,57 @@ function linkedTeamRepoRoot(paths: ResolvedSquadPaths, type: StateBackendType): 
       `Initialize git in the team repo, ${fix}`);
   }
   return topLevel; // git's own spelling, as the backend receives for an unlinked project
+}
+
+/**
+ * A fresh clone of the team repo has the team's published state only as a remote-tracking
+ * ref (`origin/squad-state`). The git backends read the local `squad-state` branch, and the
+ * first write would start a new, empty one that diverges from the remote. So before anything
+ * reads or writes, create the local branch from the remote-tracking ref, as
+ * `squad sync --pull` does. When remotes disagree, fail rather than pick one.
+ */
+function adoptPublishedStateBranch(repo: string, paths: ResolvedSquadPaths, type: StateBackendType): void {
+  const local = 'refs/heads/squad-state';
+  if (gitRefSha(repo, local) !== null) return;
+  let listing = '';
+  try {
+    listing = execFileSync('git', ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes'], {
+      cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  } catch {
+    return; // nothing to adopt; the backend starts the branch on its first write
+  }
+  const published = listing.split(/\r?\n/)
+    .map((line) => line.trim().split(' '))
+    .filter((parts): parts is [string, string] => parts.length === 2 && /^refs\/remotes\/[^/]+\/squad-state$/.test(parts[1]!));
+  if (published.length === 0) return;
+  const shas = [...new Set(published.map(([sha]) => sha))];
+  if (shas.length > 1) {
+    const where = published.map(([sha, ref]) => `${ref.slice('refs/remotes/'.length)} at ${sha.slice(0, 12)}`).join(', ');
+    throw new Error(`The linked team at ${paths.teamDir} uses the '${type}' state backend, but its repo ${repo} has no local ` +
+      `squad-state branch and its remotes disagree (${where}). Create it from the remote that holds the team's state ` +
+      `(for example: git -C "${repo}" branch squad-state ${published[0]![1].slice('refs/remotes/'.length)}), ` +
+      `so Squad does not start a separate state branch.`);
+  }
+  try {
+    // Create only: an empty old value makes update-ref fail if the branch appeared meanwhile.
+    execFileSync('git', ['update-ref', local, shas[0]!, ''], { cwd: repo, stdio: ['pipe', 'pipe', 'pipe'] });
+  } catch (err) {
+    if (gitRefSha(repo, local) !== null) return; // created concurrently
+    throw new Error(`Could not create the local squad-state branch in the team repo ${repo} from ` +
+      `${published[0]![1].slice('refs/remotes/'.length)}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** The commit a ref points at in `repo`, or null when it doesn't exist. */
+function gitRefSha(repo: string, ref: string): string | null {
+  try {
+    return execFileSync('git', ['rev-parse', '--verify', '--quiet', ref], {
+      cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+    }).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 /** `.squad` or `.ai-team`; case-insensitive on Windows, where `C:\team\.SQUAD` names the same directory. */

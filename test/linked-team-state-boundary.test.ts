@@ -139,6 +139,91 @@ describe('linked team on a git state backend: repository boundary (#2320)', () =
       const ctx = resolveSquadState(project)!;
       expect(same(real(ctx.repoRoot), real(project)), `${ctx.repoRoot} vs ${real(project)}`).toBe(true);
       expect(same(real(stateRepo(ctx)), real(team)), `${stateRepo(ctx)} vs ${real(team)}`).toBe(true);
+      expect(same(real(ctx.stateRepoRoot), real(team)), `${ctx.stateRepoRoot} vs ${real(team)}`).toBe(true);
+    });
+
+    it('an unlinked project keeps stateRepoRoot equal to repoRoot', () => {
+      const project = join(root, 'solo');
+      makeTeam(project);
+      writeFileSync(join(project, '.squad', 'config.json'), JSON.stringify({ version: 1, stateBackend: 'orphan' }));
+      initRepo(project);
+
+      const ctx = resolveSquadState(project)!;
+      expect(ctx.stateRepoRoot).toBe(ctx.repoRoot);
+      expect(same(real(stateRepo(ctx)), real(project))).toBe(true);
+    });
+  });
+
+  describe("a fresh clone of the team repo keeps the team's published state", () => {
+    /** A team repo published to a bare remote, with `key` written on its squad-state branch. */
+    function publishTeam(key: string, content: string): string {
+      const remote = join(root, 'team.git');
+      git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+      const seed = join(root, 'seed');
+      makeTeam(seed);
+      initRepo(seed);
+      const seedProject = join(root, 'seed-project');
+      mkdirSync(join(seedProject, '.squad'), { recursive: true });
+      writeFileSync(join(seedProject, '.squad', 'config.json'), JSON.stringify({ version: 1, teamRoot: '../seed', stateBackend: 'orphan' }));
+      resolveSquadState(seedProject)!.backend.write(key, content);
+      clearResolveSquadCache();
+      git(seed, ['push', remote, 'HEAD:refs/heads/main', 'refs/heads/squad-state:refs/heads/squad-state']);
+      return remote;
+    }
+
+    function cloneTeam(remote: string, dir: string): void {
+      git(root, ['clone', '-q', remote, dir]);
+      git(dir, ['config', 'user.name', 'Test']);
+      git(dir, ['config', 'user.email', 'test']);
+    }
+
+    it.each(['orphan', 'two-layer'])('%s: adopts origin/squad-state instead of starting an empty branch', { timeout: 60_000 }, (stateBackend) => {
+      const remote = publishTeam('decisions/inbox/published.md', '# Published\n');
+      const team = join(root, 'team');
+      cloneTeam(remote, team);
+      expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+      const published = git(team, ['rev-parse', 'origin/squad-state']);
+      const project = makeProject('../team', stateBackend);
+
+      const ctx = resolveSquadState(project)!;
+      expect(git(team, ['rev-parse', 'squad-state'])).toBe(published);
+      expect(ctx.backend.read('decisions/inbox/published.md')).toBe('# Published\n');
+
+      ctx.backend.write('decisions/inbox/local.md', '# Local\n');
+      // The new write builds on the published state, so it can be pushed without diverging.
+      git(team, ['merge-base', '--is-ancestor', published, 'squad-state']);
+    });
+
+    it('fails instead of picking one when remotes disagree, and creates no branch', { timeout: 60_000 }, () => {
+      const remote = publishTeam('decisions/inbox/published.md', '# Published\n');
+      const team = join(root, 'team');
+      cloneTeam(remote, team);
+      // A second remote whose squad-state is a different commit.
+      const other = join(root, 'other.git');
+      git(root, ['clone', '-q', '--bare', remote, other]);
+      const otherWork = join(root, 'other-work');
+      cloneTeam(other, otherWork);
+      git(otherWork, ['fetch', '-q', 'origin', 'squad-state:squad-state']);
+      const diverged = git(otherWork, ['commit-tree', '-m', 'diverge', '-p', 'squad-state', 'squad-state^{tree}']);
+      git(otherWork, ['push', '-q', 'origin', `${diverged}:refs/heads/squad-state`]);
+      git(team, ['remote', 'add', 'other', other]);
+      git(team, ['fetch', '-q', 'other']);
+      const project = makeProject('../team');
+
+      expect(() => resolveSquadState(project)).toThrow(/no local squad-state branch and its remotes disagree/);
+      expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+    });
+
+    it('starts a new branch when no remote has published state', { timeout: 60_000 }, () => {
+      const team = join(root, 'team');
+      makeTeam(team);
+      initRepo(team);
+      const project = makeProject('../team');
+
+      const ctx = resolveSquadState(project)!;
+      expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+      ctx.backend.write('decisions/inbox/first.md', '# First\n');
+      expect(git(team, ['show', 'squad-state:decisions/inbox/first.md'])).toBe('# First');
     });
   });
 
@@ -191,6 +276,15 @@ describe('linked team on a git state backend: repository boundary (#2320)', () =
       expect(() => resolveSquadState(project)).toThrow(/squad dir resolves to .*outside the team repo/);
       expectNoStateRefs(other);
       expectNoStateRefs(team);
+    });
+
+    it.each(['orphan', 'two-layer'])('a stale teamRoot naming an existing repository with no team squad dir (%s)', (stateBackend) => {
+      const unrelated = join(root, 'unrelated');
+      initRepo(unrelated);
+      const project = makeProject('../unrelated', stateBackend);
+
+      expect(() => resolveSquadState(project)).toThrow(/there is no team squad directory at/);
+      expectNoStateRefs(unrelated);
     });
 
     it('a team root that is not in any git repository', () => {
