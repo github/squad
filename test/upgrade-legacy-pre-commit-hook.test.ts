@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -21,9 +21,18 @@ const legacyHook = readFileSync(resolve(__dirname, 'fixtures/legacy-hooks/pre-co
 let tmp: string;
 let repo: string;
 let configHome: string;
+let sharedHooks: string;
+let savedGlobalConfig: string | undefined;
+
+/**
+ * Git, and the CLI's own git calls, see only the repo's config: not the developer's ~/.gitconfig,
+ * which may set an absolute core.hooksPath (then init and upgrade would write the shared hooks, and
+ * the fixture under .git/hooks wouldn't be the hook that runs), and not the system config.
+ */
+const isolatedGit = () => ({ GIT_CONFIG_GLOBAL: join(tmp, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' });
 
 const git = (...args: string[]) =>
-  execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, SQUAD_SYNC_ACTIVE: '' } }).trim();
+  execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...isolatedGit(), SQUAD_SYNC_ACTIVE: '' } }).trim();
 
 async function squad(...args: string[]): Promise<void> {
   await execFileAsync('node', [cliEntry, ...args], {
@@ -36,6 +45,7 @@ async function squad(...args: string[]): Promise<void> {
       APPDATA: configHome,
       LOCALAPPDATA: configHome,
       XDG_CONFIG_HOME: configHome,
+      ...isolatedGit(),
       SQUAD_SYNC_ACTIVE: '',
     },
     timeout: 120_000,
@@ -72,6 +82,13 @@ beforeEach(() => {
   configHome = join(tmp, 'config');
   mkdirSync(repo, { recursive: true });
   mkdirSync(configHome, { recursive: true });
+  writeFileSync(join(tmp, 'empty.gitconfig'), '');
+  // Stand in for a developer whose global config points every repo at a shared hooks folder.
+  sharedHooks = join(tmp, 'shared-hooks');
+  mkdirSync(sharedHooks);
+  writeFileSync(join(tmp, 'developer.gitconfig'), `[core]\n\thooksPath = ${sharedHooks.replace(/\\/g, '/')}\n`);
+  savedGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = join(tmp, 'developer.gitconfig');
   git('init', '-q');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
@@ -81,6 +98,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (savedGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = savedGlobalConfig;
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -90,7 +109,8 @@ describe('squad upgrade refreshes a legacy two-layer pre-commit hook (#2172)', (
     await squad('init', '--no-workflows', '--state-backend', 'two-layer');
     git('add', '-A');
     git('commit', '-qm', 'squad init');
-    // ...whose pre-commit hook is still the one installed before #2439.
+    // ...whose pre-commit hook is still the one installed before #2439. It is the hook git runs.
+    expect(resolve(repo, git('rev-parse', '--git-path', 'hooks'))).toBe(join(repo, '.git', 'hooks'));
     const hook = join(repo, '.git', 'hooks', 'pre-commit');
     writeFileSync(hook, legacyHook, { mode: 0o755 });
 
@@ -121,5 +141,8 @@ describe('squad upgrade refreshes a legacy two-layer pre-commit hook (#2172)', (
     writeFileSync(join(repo, '.squad', 'decisions.md'), '# Decisions\n\nnew entry\n');
     git('add', '-f', '.squad/decisions.md');
     expect(() => git('commit', '-qm', 'decisions in the working tree')).toThrow(/refusing to commit two-layer state/);
+
+    // The developer's shared hooks were never touched.
+    expect(readdirSync(sharedHooks)).toEqual([]);
   });
 });
