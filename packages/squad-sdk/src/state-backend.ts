@@ -613,13 +613,22 @@ export class GitNotesBackend implements StateBackend {
       // No note on the anchor. That is empty state only if the notes tree is empty too: in a
       // shallow clone the anchor is the shallow boundary, not the real root, and a missing blob
       // also reads as absent. Reading those as empty would let the next write drop every entry.
-      const notes = gitExecMaybeMissing(['ls-tree', '--name-only', refSha], this.cwd);
+      // Only a tree that lists nothing is empty state; one that can't be read is not.
+      let notes: string;
+      try {
+        notes = gitExecOrThrow(['ls-tree', '--name-only', refSha], this.cwd);
+      } catch {
+        throw new StateBackendCorruptionError(location, "the ref's notes tree can't be read", hint);
+      }
       if (!notes) return {};
       const shallow = gitExecMaybeMissing(['rev-parse', '--is-shallow-repository'], this.cwd) === 'true';
-      throw shallow
-        ? new StateBackendCorruptionError(location, 'this is a shallow clone, so its root commit may not be the one the note is on',
-          `Fetch the full history first ("git fetch --unshallow" in ${this.cwd}).`)
-        : new StateBackendCorruptionError(location, 'the ref has notes, but none Squad can read on the root commit', hint);
+      if (shallow) {
+        // The cached anchor is the shallow boundary: forget it, so a retry after unshallowing finds the real root.
+        this._rootCommit = undefined;
+        throw new StateBackendCorruptionError(location, 'this is a shallow clone, so its root commit may not be the one the note is on',
+          `Fetch the full history first ("git fetch --unshallow" in ${this.cwd}).`);
+      }
+      throw new StateBackendCorruptionError(location, 'the ref has notes, but none Squad can read on the root commit', hint);
     }
     // Anything else must be the JSON object this backend writes. Reading it as empty
     // would make mutateBlob() save only the new key and drop every other entry (#1211).

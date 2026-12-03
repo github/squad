@@ -245,6 +245,69 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     git('merge-base', '--is-ancestor', corruptRef, 'refs/notes/squad');
   }, 120_000);
 
+  it('the two-layer rebuild keeps notes-only keys that look like paths on squad-state: a glob, or a directory prefix', () => {
+    const legacy = new GitNotesBackend(repo);
+    legacy.write('legacy/*.md', 'G');
+    legacy.write('archive', 'R');
+    const backend = new TwoLayerBackend(repo);
+    backend.write('legacy/a.md', 'A');
+    backend.write('archive/old.md', 'O');
+    expect(backend.delete('legacy/a.md')).toBe(true);
+    corrupt('not json');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const res = runGuide(guideBlock('Rebuild the note from one commit of `squad-state`'));
+    expect(res.status, res.out).toBe(0);
+    // Neither key was ever a file on squad-state, though `legacy/a.md` and `archive/old.md` were.
+    expect(backend.notes.read('legacy/*.md')).toBe('G');
+    expect(backend.notes.read('archive')).toBe('R');
+    expect(backend.notes.read('archive/old.md')).toBe('O');
+    expect(backend.notes.read('legacy/a.md')).toBeUndefined();
+  }, 120_000);
+
+  it('the two-layer rebuild skips a note version that is not an object of strings, and recovers legacy keys from an older one', () => {
+    new GitNotesBackend(repo).write('legacy/only.md', 'L');
+    const backend = new TwoLayerBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    corrupt(JSON.stringify({ 'decisions/a.md': { not: 'a string' } }));
+
+    const res = runGuide(guideBlock('Rebuild the note from one commit of `squad-state`'));
+    expect(res.status, res.out).toBe(0);
+    expect(backend.notes.read('legacy/only.md')).toBe('L');
+    expect(backend.notes.read('decisions/a.md')).toBe('A');
+  }, 120_000);
+
+  it('the two-layer rebuild stops when refs/notes/squad also has notes on other commits', () => {
+    const backend = new TwoLayerBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    writeFileSync(join(repo, 'second.md'), 'x\n');
+    git('add', 'second.md');
+    git('commit', '-q', '-m', 'second');
+    git('notes', '--ref=squad', 'add', '-f', '-m', 'someone else\'s note', 'HEAD');
+    corrupt('not json');
+    const before = noteRef();
+
+    const res = runGuide(guideBlock('Rebuild the note from one commit of `squad-state`'));
+    expect(res.out).toContain('also has notes on 1 other commit(s)');
+    expect(res.out).toContain('Not repaired');
+    expect(noteRef()).toBe(before);
+  }, 60_000);
+
+  it('fails closed when the notes tree itself cannot be read', () => {
+    const backend = new GitNotesBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    // A notes commit whose tree object is gone, as in a damaged or partial clone.
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'x', encoding: 'utf-8' }).trim();
+    const tree = execFileSync('git', ['mktree'], { cwd: repo, input: `100644 blob ${blob}\tnot-the-root\n`, encoding: 'utf-8' }).trim();
+    const commit = git('commit-tree', tree, '-p', noteRef(), '-m', 'damaged');
+    git('update-ref', 'refs/notes/squad', commit);
+    rmSync(join(repo, '.git', 'objects', tree.slice(0, 2), tree.slice(2)));
+
+    expect(() => backend.read('decisions/a.md')).toThrow(StateBackendCorruptionError);
+    expect(() => backend.write('decisions/b.md', 'B')).toThrow();
+    expect(noteRef()).toBe(commit);
+  });
+
   it('a failed two-layer rebuild leaves the note as it is', () => {
     const backend = new TwoLayerBackend(repo);
     backend.write('decisions/a.md', 'A');
@@ -292,6 +355,10 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
       expect(() => backend.read('decisions/a.md')).toThrow(/shallow clone.*git fetch --unshallow/s);
       expect(() => backend.write('decisions/b.md', 'B')).toThrow(StateBackendCorruptionError);
       expect(inShallow('rev-parse', 'refs/notes/squad')).toBe(before);
+
+      // After unshallowing, the same backend finds the real root instead of the cached boundary.
+      inShallow('fetch', '-q', '--unshallow');
+      expect(backend.read('decisions/a.md')).toBe('A');
     } finally {
       rmSync(shallow, { recursive: true, force: true });
     }
