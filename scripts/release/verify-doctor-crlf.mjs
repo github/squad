@@ -5,14 +5,18 @@ import { join } from 'node:path';
 
 export function verifyDoctorCrlf(launcher, smokeRoot, env = process.env) {
   const cwd = mkdtempSync(join(smokeRoot, 'doctor-crlf-'));
+  const smokeEnv = { ...env };
+  for (const name of Object.keys(smokeEnv)) {
+    if (/^(?:GIT_|SQUAD_STANDALONE_HOME$)/i.test(name)) delete smokeEnv[name];
+  }
   const filename = 'tool.mjs';
   const file = join(cwd, filename);
-  const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+  const git = (...args) => execFileSync('git', args, { cwd, env: smokeEnv, encoding: 'utf8' });
   const staged = '#!/usr/bin/env node\n// staged\n';
   const working = `${staged}// unstaged\r\n`;
 
   git('init', '--quiet');
-  git('config', 'core.autocrlf', 'false');
+  git('config', '--local', 'core.autocrlf', 'false');
   mkdirSync(join(cwd, '.squad'));
   writeFileSync(join(cwd, '.gitattributes'), '*.mjs text eol=lf\n');
   writeFileSync(file, staged);
@@ -21,9 +25,7 @@ export function verifyDoctorCrlf(launcher, smokeRoot, env = process.env) {
   assert.match(git('ls-files', '--eol', '--', filename), /w\/mixed/);
   assert.equal(git('show', `:${filename}`), staged);
 
-  const launcherEnv = { ...env };
-  delete launcherEnv.SQUAD_STANDALONE_HOME;
-  const options = { cwd, env: launcherEnv, encoding: 'utf8', windowsHide: true, timeout: 60_000 };
+  const options = { cwd, env: smokeEnv, encoding: 'utf8', windowsHide: true, timeout: 60_000 };
   const result = process.platform === 'win32'
     ? spawnSync('powershell.exe', [
         '-NoProfile',
