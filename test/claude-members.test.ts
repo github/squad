@@ -100,6 +100,29 @@ describe('renderClaudeMember: charter → Claude subagent frontmatter', () => {
     expect(md).toContain('do not spawn subagents of your own');
     expect(md).toContain(NOTE);
   });
+
+  // #2577: on orphan/two-layer the working-tree history.md is an ignored, stale seed (or absent);
+  // the live history is on the squad-state branch, which squad_state_read serves.
+  it('reads history through squad_state_read when the member can call it, with the file only as a fallback', () => {
+    const md = renderClaudeMember('dallas', charter(), [], '.squad', NOTE);
+    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`)');
+    expect(md).toContain('read `.squad/agents/dallas/history.md` only if that tool is unavailable');
+    expect(md).not.toContain('and your history at `.squad/agents/dallas/history.md`');
+    expect(md).toContain('read your charter at `.squad/agents/dallas/charter.md`');
+  });
+
+  it('does the same when the authored Tools list includes squad_state_read', () => {
+    const ext = '## x-squad-host-claude\n- **Tools:** Read, Grep, mcp__squad_state__squad_state_read';
+    const md = renderClaudeMember('dallas', charter({ extension: ext }), [], '.squad', NOTE);
+    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`)');
+  });
+
+  it('keeps the file path when the authored Tools list cannot read state', () => {
+    const ext = '## x-squad-host-claude\n- **Tools:** Read, Grep, Glob';
+    const md = renderClaudeMember('dallas', charter({ extension: ext }), [], '.squad', NOTE);
+    expect(md).toContain('read your charter at `.squad/agents/dallas/charter.md` and your history at `.squad/agents/dallas/history.md`');
+    expect(md).not.toContain('squad_state_read` (key');
+  });
 });
 
 describe('X-squad-host-claude charter extension', () => {
