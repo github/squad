@@ -45,6 +45,9 @@ function resolvedTeamDirectory(squadRoot: string): string {
  */
 const GIT_REF_STATE_BACKENDS = new Set(['orphan', 'two-layer']);
 
+/** The first sentence of `squad_state_read`'s refusal for an unconfirmed TEAM ROOT. */
+const TEAM_ROOT_REFUSAL = 'Not read: this squad_state server cannot confirm that it serves the team at that TEAM ROOT.';
+
 function realDirectory(dir: string): string | undefined {
   try {
     return fs.realpathSync.native(path.resolve(dir));
@@ -902,9 +905,12 @@ export class ToolRegistry {
           const key = normalizeStateToolKey(args.key);
           const teamRoot = typeof args.teamRoot === 'string' ? args.teamRoot.trim() : '';
           if (teamRoot && !servesTeamRoot(this.squadRoot, this.backendName, teamRoot)) {
-            // No paths in the message: the caller already has its TEAM ROOT.
+            // No paths, and no hint whether the path exists: the caller already has its TEAM ROOT.
+            // What to do next mirrors the member prompt: disk only where it's current.
             return {
-              textResultForLlm: 'Not read: this squad_state server cannot confirm that it serves the team at that TEAM ROOT.',
+              textResultForLlm: `${TEAM_ROOT_REFUSAL} Check that TEAM ROOT is right. If that team keeps its state in files ` +
+                `(its config.json has no stateBackend, or "local" or "worktree"), read ${key} under its squad folder; ` +
+                `otherwise don't use a disk copy: ask the coordinator for it.`,
               resultType: 'failure',
               error: 'TEAM ROOT not confirmed as the team this server serves',
             };

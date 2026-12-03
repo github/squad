@@ -68,7 +68,11 @@ async function call(startDir: string, name: string, args: Record<string, unknown
 }
 
 const KEY = 'agents/dallas/history.md';
-const REFUSED = 'Not read: this squad_state server cannot confirm that it serves the team at that TEAM ROOT.';
+// A fixed text, so no refusal names a path or says whether it exists; it says what to do next,
+// with a disk copy only where it's current (the local backend).
+const REFUSED = 'Not read: this squad_state server cannot confirm that it serves the team at that TEAM ROOT. ' +
+  'Check that TEAM ROOT is right. If that team keeps its state in files (its config.json has no stateBackend, ' +
+  `or "local" or "worktree"), read ${KEY} under its squad folder; otherwise don't use a disk copy: ask the coordinator for it.`;
 
 describe('squad_state_read with teamRoot', () => {
   it('reads as before when the TEAM ROOT is the served team, as the root or its .squad folder, or none is given', async () => {
