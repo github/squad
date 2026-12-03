@@ -93,6 +93,14 @@ The Scribe is a silent agent that tracks decisions and logs sessions. Every team
 
 Ralph is the work monitor. Ralph watches your GitHub or GitLab issues, tracks work in progress, and alerts the team when something is ready for the next step. Like the Scribe, Ralph is silent unless you request a status update.
 
+### Rai
+
+Rai is the Responsible AI reviewer. Newly initialized squads include Rai; existing squads [opt in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster). Rai checks work for safety, fairness, and ethical concerns, but stays quiet until you explicitly request a review or the coordinator selects Rai as a review gate. A critical (Red) finding blocks work only when Rai is the selected gate — there is no automatic pre-ship or merge review. Every finding explains what's wrong, why it matters, and how to fix it.
+
+### Fact Checker
+
+Fact Checker verifies claims and plays Devil's Advocate. Newly initialized squads include Fact Checker; existing squads [opt in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster). In Verification mode, it checks that factual claims, URLs, packages, and API endpoints are real. In Devil's Advocate mode, it challenges plans and design assumptions before significant decisions. Ask it to "fact-check this" or "play devil's advocate."
+
 ## What happens when you say "Team, build X"?
 
 When you send a team-wide request, Squad runs the following sequence:

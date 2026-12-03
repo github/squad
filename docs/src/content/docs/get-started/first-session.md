@@ -47,11 +47,16 @@ Here's your team:
 ⚛️  Ripley   — Frontend Dev  React, UI, components
 🔧  Dallas   — Backend Dev   Node.js, APIs, database
 🧪  Lambert  — Tester        Tests, quality, edge cases
-📋  Scribe   — (silent)      Memory, decisions, session logs
-**Scribe** and **Ralph** are always on every roster — you don't manage them.
+📋  Scribe       — (silent)      Memory, decisions, session logs
+🔄  Ralph        — (monitor)     Work queue, backlog, keep-alive
+🛡️  Rai         — (background)  RAI awareness, content safety
+🔍  Fact Checker — (verifier)    Verification + Devil's Advocate
+On a new squad, **Scribe**, **Ralph**, **Rai**, and **Fact Checker** are always on the roster — you don't manage them.
 Look right? Say yes, add someone, or change a role.
 (Or just give me a task to start!)
 ```
+
+This example shows a new squad. Upgrading an existing squad preserves its existing roster; Rai and Fact Checker require an [explicit opt-in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster).
 
 ---
 ## 3. Confirm and Give Your First Task
