@@ -127,6 +127,8 @@ git notes --ref=squad show $(git rev-list --max-parents=0 HEAD)
 # Pretty-print
 git notes --ref=squad show $(git rev-list --max-parents=0 HEAD) | python -m json.tool
 ```
+
+If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool. Squad then leaves it untouched instead of writing over it. Repair the JSON, or remove the ref with `git update-ref -d refs/notes/squad`. With `two-layer`, the orphan branch still holds the full state, and later writes start a new notes blob.
 ### Orphan Branch
 ```bash
 # List all state files

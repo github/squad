@@ -5,6 +5,15 @@
  * circuit-breaker to prevent cascading failures, startup verification,
  * and observable error surfacing (no silent swallowing).
  *
+ * Error-handling policy (#1211): no catch in this file swallows an error
+ * silently. Each one either rethrows (usually with context or as a typed
+ * error), logs a warning and continues on purpose (backend paths tag it, as
+ * in `[two-layer] …`), returns an explicit failure result, or is a
+ * best-effort cleanup marked by a comment.
+ * Stored state that exists but can't be read is an error, never an empty
+ * value: read as empty, the next write would replace every entry.
+ * test/state-backend-silent-catches.test.ts enforces this.
+ *
  * @module state-backend
  */
 
@@ -108,6 +117,24 @@ export class GitExecError extends Error {
 }
 
 /**
+ * Thrown when stored state exists but can't be read as Squad state, for example
+ * a git-notes blob that is not a JSON object of strings. Squad then neither reads
+ * nor overwrites it: read as empty, the next write would replace every entry.
+ * The condition is deterministic, so it never counts as a circuit-breaker failure;
+ * repair or remove the stored state to continue.
+ */
+export class StateBackendCorruptionError extends Error {
+  readonly name = 'StateBackendCorruptionError';
+  constructor(
+    public readonly location: string,
+    public readonly reason: string,
+    public readonly hint: string,
+  ) {
+    super(`Unreadable Squad state at ${location}: ${reason}. Squad will not read or overwrite it. ${hint}`);
+  }
+}
+
+/**
  * Patterns indicating an expected "not found" result from git,
  * as opposed to a real failure (corruption, permission, broken repo).
  */
@@ -177,7 +204,9 @@ export class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (err) {
-      this.onFailure();
+      // Unreadable stored state fails the same way on every call; counting it would
+      // open the circuit and replace the actionable message with a generic one.
+      if (!(err instanceof StateBackendCorruptionError)) this.onFailure();
       throw err;
     }
   }
@@ -553,14 +582,27 @@ export class GitNotesBackend implements StateBackend {
     if (!refSha) return {};
     const anchor = this.rootCommit();
     const raw = gitExecMaybeMissing(['show', `${refSha}:${anchor}`], this.cwd, false);
-    if (!raw) return {};
+    if (raw === null) return {}; // the notes ref has no note on the anchor commit yet
+    // Anything else must be the JSON object this backend writes. Reading it as empty
+    // would make mutateBlob() save only the new key and drop every other entry (#1211).
+    const location = `refs/notes/${this.ref} (commit ${refSha.slice(0, 12)}, note on root commit ${anchor.slice(0, 12)})`;
+    const hint = `Inspect it with "git notes --ref=${this.ref} show ${anchor}" in ${this.cwd}, then repair the note or remove refs/notes/${this.ref}.`;
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, string>;
+      parsed = JSON.parse(raw);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new StateBackendCorruptionError(location, `the note is not valid JSON (${msg})`, hint);
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new StateBackendCorruptionError(location, 'the note is not a JSON object', hint);
+    }
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value !== 'string') {
+        throw new StateBackendCorruptionError(location, `entry '${key}' is not a string`, hint);
       }
-      return {};
-    } catch { return {}; }
+    }
+    return parsed as Record<string, string>;
   }
 
   /** Convenience reader at the live ref tip (used for read-only operations). */
@@ -1390,7 +1432,14 @@ export class TwoLayerBackend implements StateBackend {
     if (!this.isSafeRef(ref) || !this.isSafeCommitSha(commitSha)) return null;
     const raw = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'show', commitSha], this.repoRoot, false);
     if (raw === null) return null;
-    try { return JSON.parse(raw); } catch { return null; }
+    try {
+      return JSON.parse(raw);
+    } catch (err: unknown) {
+      // Documented contract: an unparseable note reads as absent. Say so instead of hiding it.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[two-layer] readNote: the note on ${commitSha} in refs/notes/${ref} is not valid JSON; treating it as absent (${msg})`);
+      return null;
+    }
   }
 
   /**
@@ -1439,7 +1488,15 @@ export class TwoLayerBackend implements StateBackend {
       if (raw === null) continue;
 
       let payload: unknown;
-      try { payload = JSON.parse(raw); } catch { result.skipped++; continue; }
+      try {
+        payload = JSON.parse(raw);
+      } catch (err: unknown) {
+        // Documented contract: unparseable notes are skipped. Say which one, and leave it in place.
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[two-layer] promoteNotes: skipping the note on ${commitSha} in refs/notes/${ref}: not valid JSON (${msg})`);
+        result.skipped++;
+        continue;
+      }
 
       const flags = payload as { promote_to_permanent?: unknown; archive_on_close?: unknown };
       const shouldPromote = flags?.promote_to_permanent === true;
