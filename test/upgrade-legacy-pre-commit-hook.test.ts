@@ -22,32 +22,51 @@ let tmp: string;
 let repo: string;
 let configHome: string;
 let sharedHooks: string;
-let savedGlobalConfig: string | undefined;
+const savedEnv = new Map<string, string | undefined>();
 
 /**
- * Git, and the CLI's own git calls, see only the repo's config: not the developer's ~/.gitconfig,
- * which may set an absolute core.hooksPath (then init and upgrade would write the shared hooks, and
- * the fixture under .git/hooks wouldn't be the hook that runs), and not the system config.
+ * The environment for git and the CLI: only the repo's own config applies. Every inherited GIT_*
+ * variable is dropped (command-scope config such as GIT_CONFIG_PARAMETERS or GIT_CONFIG_COUNT,
+ * GIT_TEMPLATE_DIR, GIT_DIR and the like), the global and system config are replaced by an empty
+ * file, and the template dir is empty. Otherwise an absolute core.hooksPath or a hook template
+ * from the developer's setup would make init and upgrade write hooks outside this test, and the
+ * fixture under .git/hooks wouldn't be the hook git runs.
  */
-const isolatedGit = () => ({ GIT_CONFIG_GLOBAL: join(tmp, 'empty.gitconfig'), GIT_CONFIG_NOSYSTEM: '1' });
+function isolatedEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!/^GIT_/i.test(name)) env[name] = value;
+  }
+  return {
+    ...env,
+    GIT_CONFIG_GLOBAL: join(tmp, 'empty.gitconfig'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TEMPLATE_DIR: join(tmp, 'empty-template'),
+    SQUAD_SYNC_ACTIVE: '',
+    ...extra,
+  };
+}
+
+/** Stand in for the developer's environment during one test; restored in afterEach. */
+function setInherited(name: string, value: string): void {
+  if (!savedEnv.has(name)) savedEnv.set(name, process.env[name]);
+  process.env[name] = value;
+}
 
 const git = (...args: string[]) =>
-  execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...isolatedGit(), SQUAD_SYNC_ACTIVE: '' } }).trim();
+  execFileSync('git', args, { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], env: isolatedEnv() }).trim();
 
 async function squad(...args: string[]): Promise<void> {
   await execFileAsync('node', [cliEntry, ...args], {
     cwd: repo,
-    env: {
-      ...process.env,
+    env: isolatedEnv({
       NODE_NO_WARNINGS: '1',
       NO_COLOR: '1',
       // Keep the CLI's config and profile writes inside the test dir.
       APPDATA: configHome,
       LOCALAPPDATA: configHome,
       XDG_CONFIG_HOME: configHome,
-      ...isolatedGit(),
-      SQUAD_SYNC_ACTIVE: '',
-    },
+    }),
     timeout: 120_000,
     maxBuffer: 16 * 1024 * 1024,
   });
@@ -83,12 +102,22 @@ beforeEach(() => {
   mkdirSync(repo, { recursive: true });
   mkdirSync(configHome, { recursive: true });
   writeFileSync(join(tmp, 'empty.gitconfig'), '');
-  // Stand in for a developer whose global config points every repo at a shared hooks folder.
+  mkdirSync(join(tmp, 'empty-template'));
+  // Stand in for a developer whose setup points every repo at shared hooks, through each way git
+  // takes config and templates from the environment. All of it is disposable, inside tmp.
   sharedHooks = join(tmp, 'shared-hooks');
   mkdirSync(sharedHooks);
-  writeFileSync(join(tmp, 'developer.gitconfig'), `[core]\n\thooksPath = ${sharedHooks.replace(/\\/g, '/')}\n`);
-  savedGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
-  process.env.GIT_CONFIG_GLOBAL = join(tmp, 'developer.gitconfig');
+  const shared = sharedHooks.replace(/\\/g, '/');
+  writeFileSync(join(tmp, 'developer.gitconfig'), `[core]\n\thooksPath = ${shared}\n`);
+  setInherited('GIT_CONFIG_GLOBAL', join(tmp, 'developer.gitconfig'));
+  setInherited('GIT_CONFIG_PARAMETERS', `'core.hookspath'='${shared}'`);
+  setInherited('GIT_CONFIG_COUNT', '1');
+  setInherited('GIT_CONFIG_KEY_0', 'core.hooksPath');
+  setInherited('GIT_CONFIG_VALUE_0', shared);
+  const developerTemplate = join(tmp, 'developer-template');
+  mkdirSync(join(developerTemplate, 'hooks'), { recursive: true });
+  writeFileSync(join(developerTemplate, 'hooks', 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  setInherited('GIT_TEMPLATE_DIR', developerTemplate);
   git('init', '-q');
   git('config', 'user.name', 'Test');
   git('config', 'user.email', 'test@example.com');
@@ -98,8 +127,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (savedGlobalConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-  else process.env.GIT_CONFIG_GLOBAL = savedGlobalConfig;
+  for (const [name, value] of savedEnv) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  savedEnv.clear();
   rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -112,6 +144,7 @@ describe('squad upgrade refreshes a legacy two-layer pre-commit hook (#2172)', (
     // ...whose pre-commit hook is still the one installed before #2439. It is the hook git runs.
     expect(resolve(repo, git('rev-parse', '--git-path', 'hooks'))).toBe(join(repo, '.git', 'hooks'));
     const hook = join(repo, '.git', 'hooks', 'pre-commit');
+    mkdirSync(join(repo, '.git', 'hooks'), { recursive: true });
     writeFileSync(hook, legacyHook, { mode: 0o755 });
 
     // The legacy guard refuses the casting pair, as reported.
