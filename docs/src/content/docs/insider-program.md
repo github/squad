@@ -29,7 +29,7 @@ all development.
 
 ```
 dev (development)       → insider prerelease + npm (on demand)
-dev (release candidate) → preview prerelease + npm/Homebrew (on demand)
+dev (release candidate) → preview prerelease + npm (on demand; Homebrew opt-in)
 main (stable)           → stable release + npm/Homebrew/WinGet (automatic)
 ```
 
