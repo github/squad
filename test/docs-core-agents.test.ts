@@ -3,7 +3,8 @@
  *
  * New squads get four built-in members: Scribe, Ralph, Rai and Fact Checker
  * (.squad-templates/squad.agent.md and the coordinator-init-mode skill). The docs pages that
- * introduce the built-in members must cover all four, not just Scribe and Ralph.
+ * introduce the built-in members must cover all four, not just Scribe and Ralph. Existing
+ * squads keep their roster on upgrade and opt in to Rai and Fact Checker explicitly.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -21,7 +22,18 @@ describe('core agent documentation', () => {
     for (const name of CORE_AGENTS) {
       expect(text).toMatch(new RegExp(`^\\S+\\s+${name}\\s+—`, 'm'));
     }
-    expect(text).toContain('**Scribe**, **Ralph**, **Rai**, and **Fact Checker** are always on every roster');
+    expect(text).toContain(
+      'On a new squad, **Scribe**, **Ralph**, **Rai**, and **Fact Checker** are always on the roster',
+    );
+    expect(text).not.toMatch(/always on every roster/);
+  });
+
+  it('first-session explains that existing squads opt in to Rai and Fact Checker', () => {
+    const text = read('get-started/first-session.md');
+    expect(text).toContain('Upgrading an existing squad preserves its existing roster');
+    expect(text).toContain(
+      'Rai and Fact Checker require an [explicit opt-in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster)',
+    );
   });
 
   it.each(['concepts/what-is-squad.md', 'concepts/architecture.md'])(
