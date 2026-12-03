@@ -34,7 +34,11 @@ describe('pr-screenshots skill (#2555)', () => {
     expect(text).not.toMatch(/checkout --orphan/);
     expect(text).not.toMatch(/git reset/);
     expect(text).not.toContain('screenshots-temp');
-    expect(text).not.toMatch(/worktree prune/);
+    // Prune is kept but guarded: it runs only when its dry run lists nothing but this run's record.
+    expect(text).not.toMatch(/worktree prune --expire/);
+    expect(text).toContain('worktree prune --dry-run --verbose');
+    expect(text).toContain('git -C "$repo_root" worktree prune ||');
+    expect(text).toContain('Invoke-GitQuiet -C $repoRoot worktree prune');
     expect(text).toContain('git -C "$repo_root" worktree add');
     expect(text).toContain('worktree remove --force');
     expect(text).toContain('squad-screenshots/pr-');
@@ -124,14 +128,14 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
 
   const remoteImage = () => git(base, '--git-dir', remote, 'show', 'squad-screenshots/pr-42:screenshots/page.png');
 
-  function fakeGit(version: string): NodeJS.ProcessEnv {
+  function fakeGit(version: string, extra = ''): NodeJS.ProcessEnv {
     const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
     const bin = path.join(base, 'fakebin');
     mkdirSync(bin, { recursive: true });
     const script = path.join(bin, 'git');
     writeFileSync(
       script,
-      `#!/bin/sh\nif [ "$1" = "version" ]; then echo "git version ${version}"; exit 0; fi\nexec "${realGit}" "$@"\n`,
+      `#!/bin/sh\nif [ "$1" = "version" ]; then echo "git version ${version}"; exit 0; fi\n${extra}exec "${realGit}" "$@"\n`,
     );
     chmodSync(script, 0o755);
     return { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
@@ -147,6 +151,9 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
     const first = runBash();
     expect(first.status, first.stderr).toBe(0);
     expectUntouched(before);
+    // The user's moved worktree would be pruned, so the guarded prune is skipped with a warning.
+    expect(first.stderr).toContain('Skipped git worktree prune');
+    expect(first.stderr).toContain('worktrees/other:');
     expect(git(base, '--git-dir', remote, 'ls-tree', '-r', '--name-only', 'squad-screenshots/pr-42')).toBe('screenshots/page.png\n');
     expect(remoteImage()).toBe('png-1');
 
@@ -191,6 +198,18 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
     expect(r.status, r.stderr).toBe(0);
     expect(git(repo, 'branch', '--list', 'squad-screenshots/*')).toBe('');
     expect(remoteImage()).toBe('png-1');
+  });
+
+  it("prunes this run's own stale record when worktree remove leaves one behind", () => {
+    git(repo, 'worktree', 'repair', path.join(base, 'other-moved'));
+    const before = snapshot();
+    // Simulate a remove that deletes the directory but fails before dropping the record.
+    const failingRemove = 'if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then rm -rf "$6"; exit 1; fi\n';
+    const r = runBash(fakeGit(git(repo, 'version').replace('git version ', '').trim(), failingRemove));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stderr).not.toContain('Skipped git worktree prune');
+    expectUntouched(before);
+    expect(git(repo, 'worktree', 'prune', '--dry-run', '--verbose')).toBe('');
   });
 
   const hasPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0;

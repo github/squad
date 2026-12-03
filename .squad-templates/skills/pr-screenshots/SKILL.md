@@ -89,10 +89,19 @@ if [ "${#pngs[@]}" -eq 0 ]; then
 fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/squad-screenshots.XXXXXX")
-wt="$tmp/wt"
+wt="$tmp/squad-screenshots-pr-${PR_NUMBER}"
+wt_id=""   # this run's record under .git/worktrees, set once the worktree exists
 # Cleanup touches only what this run created: its worktree, its local branch, its temp directory.
 cleanup() {
   git -C "$repo_root" worktree remove --force "$wt" >/dev/null 2>&1 || true
+  # Prune only when the dry run lists nothing but this run's own record: plain `git worktree prune`
+  # also deletes the records (and staged changes) of the user's worktrees that were moved.
+  others=$(LC_ALL=C git -C "$repo_root" worktree prune --dry-run --verbose 2>&1 | grep -vF "worktrees/${wt_id:-/}:" || true)
+  if [ -z "$others" ]; then
+    git -C "$repo_root" worktree prune || true
+  else
+    printf 'Skipped git worktree prune; it would also remove:\n%s\nIf you moved those worktrees, run: git worktree repair <new-path>\n' "$others" >&2
+  fi
   git -C "$repo_root" branch -D "$BRANCH" >/dev/null 2>&1 || true
   rm -rf "$tmp" || true
 }
@@ -107,6 +116,7 @@ else
   git -C "$repo_root" worktree add --detach "$wt"
   git -C "$wt" switch --orphan "$BRANCH"   # empties the index and tracked files of the temp worktree only
 fi
+wt_id=$(basename "$(git -C "$wt" rev-parse --absolute-git-dir)")
 
 mkdir -p "$wt/screenshots"
 cp "${pngs[@]}" "$wt/screenshots/"
@@ -154,7 +164,8 @@ $pngs = @(Get-ChildItem -Path (Join-Path $repoRoot $SrcDir) -Filter *.png -File 
 if ($pngs.Count -eq 0) { throw "No PNG files in $(Join-Path $repoRoot $SrcDir). Stopping." }
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("squad-screenshots-" + [guid]::NewGuid())
-$wt = Join-Path $tmp 'wt'
+$wt = Join-Path $tmp "squad-screenshots-pr-$PrNumber"
+$wtId = $null   # this run's record under .git/worktrees, set once the worktree exists
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   # A local branch left by an interrupted earlier run; the remote branch is handled below.
@@ -165,6 +176,7 @@ try {
     Invoke-Git -C $repoRoot worktree add --detach $wt | Out-Null
     Invoke-Git -C $wt switch --orphan $Branch | Out-Null   # affects the temp worktree only
   }
+  $wtId = Split-Path -Leaf ((Invoke-Git -C $wt rev-parse --absolute-git-dir | Select-Object -First 1).Trim())
   New-Item -ItemType Directory -Path (Join-Path $wt 'screenshots') | Out-Null
   $pngs | Copy-Item -Destination (Join-Path $wt 'screenshots')
   Invoke-Git -C $wt add -f screenshots | Out-Null
@@ -180,6 +192,17 @@ try {
 } finally {
   # Cleanup touches only what this run created: its worktree, its local branch, its temp directory.
   Invoke-GitQuiet -C $repoRoot worktree remove --force $wt
+  # Prune only when the dry run lists nothing but this run's own record: plain `git worktree prune`
+  # also deletes the records (and staged changes) of the user's worktrees that were moved.
+  try {
+    $others = @(Invoke-Git -C $repoRoot worktree prune --dry-run --verbose |
+      Where-Object { $_ -and -not ($wtId -and $_.Contains("worktrees/${wtId}:")) })
+  } catch { $others = @("$_") }
+  if ($others.Count -eq 0) {
+    Invoke-GitQuiet -C $repoRoot worktree prune
+  } else {
+    Write-Warning "Skipped git worktree prune; it would also remove:`n$($others -join "`n")`nIf you moved those worktrees, run: git worktree repair <new-path>"
+  }
   Invoke-GitQuiet -C $repoRoot branch -D $Branch
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
@@ -196,12 +219,16 @@ people without access see broken images.
 
 **Interrupted run recovery.** The procedure never changes the user's branch, index or files,
 and its cleanup removes only the worktree, local branch and temporary directory it created.
+It then runs `git worktree prune` only if `git worktree prune --dry-run --verbose` lists nothing
+but this run's own record; otherwise it skips the prune and prints what it would have removed,
+because a plain prune also deletes the records (and staged changes) of the user's moved worktrees.
 If the run was killed before cleanup, at most a temporary `squad-screenshots` worktree and a
 local `squad-screenshots/pr-<N>` branch remain, and the next run stops with a message. Find the
 leftover with `git worktree list`, remove only that entry with
 `git worktree remove --force <path-from-the-list>` (this works even if its directory is gone),
-then run `git branch -D squad-screenshots/pr-<N>` and re-run the procedure. Do not clean up with
-repository-wide worktree commands: they can discard the records of the user's other worktrees.
+then run `git branch -D squad-screenshots/pr-<N>` and re-run the procedure. Never run a plain
+`git worktree prune` while recovering: check `git worktree prune --dry-run --verbose` first, and
+if it lists the user's other worktrees, have them run `git worktree repair <new-path>` instead.
 
 ### 3. Embed in PR description
 
