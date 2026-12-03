@@ -197,7 +197,8 @@ export function renderClaudeMember(
         `(key \`agents/${id}/history.md\`, and \`teamRoot\` set to the TEAM ROOT if the spawn prompt gives one), ` +
         `which serves the team's state backend. If that tool is unavailable or can't confirm your TEAM ROOT, read ` +
         `\`${historyPath}\` only when the team keeps its state in files (its \`${squadDir}/config.json\` has no ` +
-        `\`stateBackend\`, or \`"local"\`); otherwise work from the spawn prompt and say your history wasn't available. ` +
+        `\`stateBackend\`, or \`"local"\` or its old name \`"worktree"\`); otherwise work from the spawn prompt and say ` +
+        `your history wasn't available. ` +
         `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `
       : `Before you start, read your charter at \`${charterPath}\` and your history at \`${historyPath}\`. ` +
         `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `;

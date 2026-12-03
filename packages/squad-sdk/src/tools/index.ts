@@ -72,41 +72,68 @@ function repositoryWorktrees(dir: string): string[] {
   }
 }
 
+/** Squad dir names in the resolver's order: `.squad`, then the legacy `.ai-team`. */
+const SQUAD_DIR_NAMES = ['.squad', '.ai-team'];
+
+/** The squad dir a team root uses, canonical, in the resolver's order. Undefined when it has none. */
+function activeSquadDir(teamDir: string): string | undefined {
+  for (const name of SQUAD_DIR_NAMES) {
+    const dir = realDirectory(path.join(teamDir, name));
+    if (dir) return dir;
+  }
+  return undefined;
+}
+
+function isWithin(parent: string, child: string): boolean {
+  const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const rel = path.relative(norm(parent), norm(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 /**
- * The state backend a team's own `.squad/config.json` selects, named as the runtime names it
+ * The state backend a squad dir's own `config.json` selects, named as the runtime names it
  * (legacy aliases as in `normalizeBackendType`). Undefined when its state is elsewhere (a linked
- * team or external state) or the config can't be read.
+ * team or external state) or the config can't be read. `teamRoot: "."` is the "not linked"
+ * sentinel, as `resolveSquadPaths` reads it.
  */
-function configuredLocalBackend(teamDir: string): string | undefined {
+function configuredLocalBackend(squadDir: string): string | undefined {
   let config: Record<string, unknown>;
   try {
-    config = JSON.parse(fs.readFileSync(path.join(teamDir, '.squad', 'config.json'), 'utf8')) as Record<string, unknown>;
+    config = JSON.parse(fs.readFileSync(path.join(squadDir, 'config.json'), 'utf8')) as Record<string, unknown>;
   } catch {
     return undefined;
   }
-  if (!config || typeof config !== 'object' || config['teamRoot'] !== undefined || config['stateLocation'] === 'external') {
-    return undefined;
-  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return undefined;
+  const linked = Boolean(config['teamRoot']) && config['teamRoot'] !== '.';
+  if (linked || config['stateLocation'] === 'external') return undefined;
   const backend = typeof config['stateBackend'] === 'string' ? config['stateBackend'] : 'local';
   return backend === 'git-notes' ? 'two-layer' : backend === 'worktree' ? 'local' : backend;
 }
 
 /**
- * Whether `teamRoot` (a TEAM ROOT from a spawn prompt, the root or its `.squad` folder) names the
- * team whose state this server reads (#2577 review). Fails closed: only the same team directory,
- * or another worktree of the served repository whose own config selects the same git-ref backend
- * and doesn't link another team. Git runs only in the served repository, never in the given path.
+ * Whether `teamRoot` (a TEAM ROOT from a spawn prompt: the team root, or its squad dir) names the
+ * team whose state this server reads (#2577 review). The comparison is between canonical squad
+ * dirs, and it fails closed: only the served squad dir itself, or the squad dir at the same
+ * relative path in another worktree of the served repository (a monorepo subfolder included)
+ * whose own config selects the same git-ref backend and links no other team. Git runs only in
+ * the served repository, never in the given path.
  */
 function servesTeamRoot(squadRoot: string, backendName: string, teamRoot: string): boolean {
   const given = path.resolve(teamRoot);
-  const requested = realDirectory(['.squad', '.ai-team'].includes(path.basename(given)) ? path.dirname(given) : given);
+  const requested = SQUAD_DIR_NAMES.includes(path.basename(given)) ? realDirectory(given) : activeSquadDir(given);
   if (!requested) return false;
-  const served = resolvedTeamDirectory(squadRoot);
-  const servedReal = realDirectory(served) ?? served;
-  if (sameDirectory(servedReal, requested)) return true;
+  const served = realDirectory(squadRoot) ?? path.resolve(squadRoot);
+  if (sameDirectory(served, requested)) return true;
   if (!GIT_REF_STATE_BACKENDS.has(backendName)) return false;
-  if (!repositoryWorktrees(servedReal).some((wt) => sameDirectory(wt, requested))) return false;
-  return configuredLocalBackend(requested) === backendName;
+  const worktrees = repositoryWorktrees(path.dirname(served));
+  const home = worktrees.filter((wt) => isWithin(wt, served)).sort((a, b) => b.length - a.length)[0];
+  if (!home) return false;
+  const relative = path.relative(home, served);
+  const sameSpot = worktrees.some((wt) => {
+    const candidate = realDirectory(path.join(wt, relative));
+    return candidate !== undefined && sameDirectory(candidate, requested);
+  });
+  return sameSpot && configuredLocalBackend(requested) === backendName;
 }
 
 // --- Argument Sanitization ---
