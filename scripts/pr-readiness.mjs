@@ -491,7 +491,6 @@ export async function run({ env = process.env, fetchFn = globalThis.fetch } = {}
   const prNumber = env.PR_NUMBER;
   const prDraft  = env.PR_DRAFT === 'true';
   const prHeadSha = env.PR_HEAD_SHA;
-  const prBaseRef = env.PR_BASE_REF;
   const owner    = env.REPO_OWNER;
   const repo     = env.REPO_NAME;
   const runName  = env.RUN_NAME || '';
@@ -523,7 +522,7 @@ export async function run({ env = process.env, fetchFn = globalThis.fetch } = {}
   );
   checks.push({ name: 'Single commit', ...checkCommitCount(commits.length) });
 
-  // Fetch PR data once (used for draft status + mergeability)
+  // Fetch PR data once (used for draft status, base, labels, and mergeability)
   let prData = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const prRes = await fetchFn(`${apiBase}/pulls/${prNumber}`, {
@@ -548,6 +547,10 @@ export async function run({ env = process.env, fetchFn = globalThis.fetch } = {}
     return message !== null;
   };
   if (prData && isStale(prData.head?.sha)) return { checks: [], action: 'skipped' };
+
+  // Prefer current metadata over the bind-time snapshot when available.
+  const prBaseRef = prData?.base?.ref ?? env.PR_BASE_REF;
+  const effectiveLabels = prData?.labels ?? prLabels;
 
   // 2. Draft status — prefer API truth over env var (workflow_run can't provide it)
   const isDraft = prData?.draft ?? prDraft;
@@ -583,7 +586,7 @@ export async function run({ env = process.env, fetchFn = globalThis.fetch } = {}
     `${apiBase}/pulls/${prNumber}/files?per_page=100`,
     apiHeaders,
   );
-  checks.push({ name: 'Changeset present', ...checkChangeset(files, prLabels) });
+  checks.push({ name: 'Changeset present', ...checkChangeset(files, effectiveLabels) });
 
   // 6. Scope cleanliness
   checks.push({ name: 'Scope clean', ...checkScopeClean(files) });
