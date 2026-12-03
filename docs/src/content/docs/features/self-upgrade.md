@@ -79,7 +79,7 @@ squad upgrade --self --insider
 ```
 
 **What's different:**
-- Installs the version the npm `insider` dist-tag points to (e.g., `v1.1.0-insider.3`); this is usually a prerelease but may match a stable release, so check with `npm view @bradygaster/squad-cli@insider version`
+- Installs the version the npm `insider` dist-tag points to (e.g., `v1.1.0-insider.3`); it may be a prerelease or a stable release, so check with `npm view @bradygaster/squad-cli@insider version`
 - May include experimental features
 - Used for testing bleeding-edge changes
 
@@ -259,7 +259,7 @@ Honors `SQUAD_NO_UPDATE_CHECK=1` — exits `0` with no output (or `{}` with `--j
 | Channel | Tag | Description |
 |---------|-----|-------------|
 | **Stable** | `@latest` | Production-ready releases (e.g., `v1.1.0`) |
-| **Insider** | `@insider` | Most recent build published to the `insider` dist-tag; usually a prerelease for testing (e.g., `v1.1.0-insider.3`), but may match a stable release |
+| **Insider** | `@insider` | The version the npm `insider` dist-tag currently points to; may be a prerelease (e.g., `v1.1.0-insider.3`) or a stable release |
 
 **When to use insider:**
 - You want to test upcoming features
