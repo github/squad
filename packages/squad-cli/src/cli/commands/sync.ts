@@ -242,8 +242,14 @@ function syncPush(cwd: string, remote: string, backend: string | null, quiet: bo
         cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
       });
       if (!quiet) console.log('  ✓ notes pushed');
-    } catch {
-      // Notes may not exist yet — not an error
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? String((err as { stderr?: unknown }).stderr || err.message) : String(err);
+      // A clone with no Squad notes pushes nothing and succeeds, so any failure here is real.
+      if (msg.includes('non-fast-forward') || msg.includes('fetch first')) {
+        if (!quiet) console.log(`  ⚠ notes push rejected (non-fast-forward): the remote's Squad notes have history this clone doesn't have, so they were not pushed.`);
+      } else if (!quiet) {
+        console.log(`  ⚠ notes push failed: ${msg.trim()}`);
+      }
     }
   }
 }

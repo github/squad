@@ -6,7 +6,7 @@
  * and exits cleanly on local/worktree backends (no-op), and that it correctly
  * detects an orphan-style backend without crashing when there is no remote.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -120,5 +120,70 @@ describe('squad sync in a linked project on a git backend (#2320)', () => {
     await runSync({ direction: 'pull', cwd: projectB, quiet: true });
     expect(git(teamB, ['rev-parse', 'squad-state'])).toBe(git(teamA, ['rev-parse', 'squad-state']));
     expect(git(teamB, ['show', 'squad-state:decisions/inbox/second.md'])).toBe('# Second');
+  });
+
+  /** A bare team remote with one commit on main, no Squad state yet. */
+  const bareTeam = () => {
+    const remote = path.join(root, 'team.git');
+    git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+    const seed = path.join(root, 'seed');
+    fs.mkdirSync(path.join(seed, '.squad'), { recursive: true });
+    fs.writeFileSync(path.join(seed, '.squad', 'team.md'), '# Team\n');
+    git(root, ['init', '-q', '-b', 'main', seed]);
+    identify(seed);
+    git(seed, ['add', '-A']);
+    git(seed, ['commit', '-q', '-m', 'team']);
+    git(seed, ['push', '-q', remote, 'main']);
+    return remote;
+  };
+  /** The two-layer notes blob on `repo`'s refs/notes/squad (one note, on the root commit). */
+  const notesOf = (repo: string, team: string): Record<string, string> =>
+    JSON.parse(git(repo, ['show', `refs/notes/squad:${git(team, ['rev-list', '--max-parents=0', 'HEAD'])}`])) as Record<string, string>;
+
+  it('two-layer: a fresh clone adopts the published notes, so its new note reaches the remote on sync --push', { timeout: 60_000 }, async () => {
+    const remote = bareTeam();
+    const teamA = cloneTeam(remote, 'team-a');
+    const projectA = linkProject('project-a', 'team-a', 'two-layer');
+    write(projectA, 'decisions/inbox/first.md', '# First\n');
+    await runSync({ direction: 'push', cwd: projectA, quiet: true });
+    expect(notesOf(remote, teamA)).toHaveProperty(['decisions/inbox/first.md']);
+
+    // A clone never fetches refs/notes/*: before #2351's fix, team B's first note started a new
+    // notes history, its push was rejected without a word, and the remote kept only the first note.
+    const teamB = cloneTeam(remote, 'team-b');
+    expect(git(teamB, ['for-each-ref', '--format=%(refname)', 'refs/notes'])).toBe('');
+    const projectB = linkProject('project-b', 'team-b', 'two-layer');
+    write(projectB, 'decisions/inbox/second.md', '# Second\n');
+    await runSync({ direction: 'push', cwd: projectB, quiet: true });
+
+    const notes = notesOf(remote, teamB);
+    expect(notes).toHaveProperty(['decisions/inbox/first.md']);
+    expect(notes).toHaveProperty(['decisions/inbox/second.md']);
+    expect(git(remote, ['rev-parse', 'refs/notes/squad'])).toBe(git(teamB, ['rev-parse', 'refs/notes/squad']));
+    expect(git(remote, ['show', 'squad-state:decisions/inbox/second.md'])).toBe('# Second');
+  });
+
+  it('two-layer: reports a rejected notes push instead of swallowing it', { timeout: 60_000 }, async () => {
+    const remote = bareTeam();
+    cloneTeam(remote, 'team-a');
+    const projectA = linkProject('project-a', 'team-a', 'two-layer');
+    write(projectA, 'decisions/inbox/first.md', '# First\n');
+    await runSync({ direction: 'push', cwd: projectA, quiet: true });
+
+    cloneTeam(remote, 'team-b');
+    const projectB = linkProject('project-b', 'team-b', 'two-layer');
+    write(projectB, 'decisions/inbox/second.md', '# Second\n');
+    // A moves on and pushes first, so B's state branch and notes are both behind.
+    write(projectA, 'decisions/inbox/third.md', '# Third\n');
+    await runSync({ direction: 'push', cwd: projectA, quiet: true });
+
+    const lines: string[] = [];
+    const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { lines.push(args.join(' ')); });
+    try {
+      await runSync({ direction: 'push', cwd: projectB });
+    } finally {
+      log.mockRestore();
+    }
+    expect(lines.join('\n')).toMatch(/notes push rejected \(non-fast-forward\)/);
   });
 });

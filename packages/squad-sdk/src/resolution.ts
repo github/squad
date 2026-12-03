@@ -1052,7 +1052,7 @@ export function resolveSquadState(startDir?: string, cliOverride?: StateBackendT
     const { type } = configuredStateBackend(paths.projectDir, cliOverride);
     if (type === 'orphan' || type === 'two-layer') {
       stateRepoRoot = linkedTeamRepoRoot(paths, type);
-      adoptPublishedStateBranch(stateRepoRoot, paths, type);
+      adoptPublishedState(stateRepoRoot, paths, type);
     }
   }
 
@@ -1132,15 +1132,28 @@ function linkedTeamRepoRoot(paths: ResolvedSquadPaths, type: StateBackendType): 
 }
 
 /**
- * A fresh clone of the team repo has the team's published state only as a remote-tracking
- * ref (`origin/squad-state`). The git backends read the local `squad-state` branch, and the
- * first write would start a new, empty one that diverges from the remote. So before anything
- * reads or writes, create the local branch from the remote-tracking ref, as
- * `squad sync --pull` does. When remotes disagree, fail rather than pick one.
+ * A fresh clone of the team repo may not hold the team's published state. A normal clone has it
+ * only as a remote-tracking ref (`origin/squad-state`), a `--single-branch` clone doesn't have it
+ * at all, and no clone fetches `refs/notes/*`, where the two-layer backend keeps its notes layer.
+ * The git backends read and write the local refs, so the first write would start a separate state
+ * branch or notes history that `squad sync` can't push. So while the team repo has no local
+ * squad-state branch, fetch the published refs from its remote (as `squad sync --pull` does),
+ * create the local branch from them, and fail clearly when the remote can't be reached.
  */
-function adoptPublishedStateBranch(repo: string, paths: ResolvedSquadPaths, type: StateBackendType): void {
+function adoptPublishedState(repo: string, paths: ResolvedSquadPaths, type: StateBackendType): void {
   const local = 'refs/heads/squad-state';
   if (gitRefSha(repo, local) !== null) return;
+  const remote = stateSyncRemote(repo);
+  if (remote) {
+    try {
+      fetchPublishedState(repo, remote, paths, type);
+    } catch (err) {
+      // Offline, a normal clone's remote-tracking ref is still the team's published state (maybe
+      // stale; `squad sync --pull` fast-forwards it later). Two-layer notes can't be adopted
+      // without the remote, so that backend fails rather than start a separate notes history.
+      if (type === 'two-layer' || gitRefSha(repo, `refs/remotes/${remote}/squad-state`) === null) throw err;
+    }
+  }
   let listing = '';
   try {
     listing = execFileSync('git', ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/remotes'], {
@@ -1168,6 +1181,66 @@ function adoptPublishedStateBranch(repo: string, paths: ResolvedSquadPaths, type
     if (gitRefSha(repo, local) !== null) return; // created concurrently
     throw new Error(`Could not create the local squad-state branch in the team repo ${repo} from ` +
       `${published[0]![1].slice('refs/remotes/'.length)}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/** The remote `squad sync` uses: the current branch's remote, else `origin`. Null when the repo has no such remote. */
+function stateSyncRemote(repo: string): string | null {
+  const run = (args: string[]): string => execFileSync('git', args, {
+    cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+  }).trim();
+  let remote = 'origin';
+  try {
+    remote = run(['config', `branch.${run(['symbolic-ref', '--short', 'HEAD'])}.remote`]) || 'origin';
+  } catch {
+    // Detached HEAD or no upstream: fall back to origin.
+  }
+  try {
+    return run(['remote']).split(/\r?\n/).map((r) => r.trim()).includes(remote) ? remote : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetching must never stop at a credential prompt: resolution runs inside MCP servers and hooks. */
+const NON_INTERACTIVE_GIT = { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
+const PUBLISHED_STATE_FETCH_TIMEOUT_MS = 60_000;
+
+/**
+ * Fetch the team's published state from `remote`: its squad-state branch into the remote-tracking
+ * ref and, for two-layer, its Squad notes refs. Notes are fetched without force, so local notes that
+ * diverge from the remote's are never overwritten: that fails instead. Nothing is fetched when the
+ * remote has no squad-state branch (the team hasn't published state yet).
+ */
+function fetchPublishedState(repo: string, remote: string, paths: ResolvedSquadPaths, type: StateBackendType): void {
+  const options = {
+    cwd: repo,
+    encoding: 'utf-8' as const,
+    stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, ...NON_INTERACTIVE_GIT },
+    timeout: PUBLISHED_STATE_FETCH_TIMEOUT_MS,
+  };
+  const failure = (what: string, err: unknown): Error => {
+    const stderr = (err as { stderr?: unknown } | null)?.stderr;
+    const detail = (typeof stderr === 'string' && stderr.trim() ? stderr : err instanceof Error ? err.message : String(err))
+      .trim().split(/\r?\n/).filter(Boolean).pop() ?? 'unknown error';
+    return new Error(`The linked team at ${paths.teamDir} uses the '${type}' state backend, and its repo ${repo} has no ` +
+      `local squad-state branch yet. Squad could not ${what} (${detail}). Run \`squad sync --pull\` once '${remote}' is ` +
+      `reachable, so Squad does not start a separate state history.`);
+  };
+  try {
+    // --exit-code: status 2 means the remote has no such ref, whatever the language of git's messages.
+    execFileSync('git', ['ls-remote', '--exit-code', remote, 'refs/heads/squad-state'], options);
+  } catch (err) {
+    if ((err as { status?: unknown } | null)?.status === 2) return;
+    throw failure(`check '${remote}' for the team's published state`, err);
+  }
+  const refspecs = [`+refs/heads/squad-state:refs/remotes/${remote}/squad-state`];
+  if (type === 'two-layer') refspecs.push('refs/notes/squad*:refs/notes/squad*');
+  try {
+    execFileSync('git', ['fetch', '--quiet', '--no-tags', remote, ...refspecs], options);
+  } catch (err) {
+    throw failure(`fetch the team's published state from '${remote}'`, err);
   }
 }
 

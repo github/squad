@@ -229,6 +229,69 @@ describe('linked team on a git state backend: repository boundary (#2320)', () =
       ctx.backend.write('decisions/inbox/first.md', '# First\n');
       expect(git(team, ['show', 'squad-state:decisions/inbox/first.md'])).toBe('# First');
     });
+
+    it.each(['orphan', 'two-layer'])('%s: a --single-branch clone fetches the published squad-state before first use', { timeout: 60_000 }, (stateBackend) => {
+      const remote = publishTeam('decisions/inbox/published.md', '# Published\n');
+      const team = join(root, 'team');
+      git(root, ['clone', '-q', '--single-branch', '--branch', 'main', remote, team]);
+      git(team, ['config', 'user.name', 'Test']);
+      git(team, ['config', 'user.email', 'test']);
+      // The clone has no trace of the state branch, not even a remote-tracking ref.
+      expect(git(team, ['for-each-ref', '--format=%(refname)'])).not.toContain('squad-state');
+      const published = git(remote, ['rev-parse', 'squad-state']);
+      const project = makeProject('../team', stateBackend);
+
+      const ctx = resolveSquadState(project)!;
+      expect(git(team, ['rev-parse', 'squad-state'])).toBe(published);
+      expect(ctx.backend.read('decisions/inbox/published.md')).toBe('# Published\n');
+      ctx.backend.write('decisions/inbox/local.md', '# Local\n');
+      git(team, ['merge-base', '--is-ancestor', published, 'squad-state']);
+    });
+
+    it('checks the remote, then starts a new branch when the remote has no published state', { timeout: 60_000 }, () => {
+      const remote = join(root, 'team.git');
+      git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+      const seed = join(root, 'seed');
+      makeTeam(seed);
+      initRepo(seed);
+      git(seed, ['push', '-q', remote, 'HEAD:refs/heads/main']);
+      const team = join(root, 'team');
+      cloneTeam(remote, team);
+      const project = makeProject('../team');
+
+      const ctx = resolveSquadState(project)!;
+      expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+      ctx.backend.write('decisions/inbox/first.md', '# First\n');
+      expect(git(team, ['show', 'squad-state:decisions/inbox/first.md'])).toBe('# First');
+    });
+
+    it.each(['orphan', 'two-layer'])('%s: fails clearly, and creates no branch, when a --single-branch clone cannot reach its remote', { timeout: 60_000 }, (stateBackend) => {
+      const remote = publishTeam('decisions/inbox/published.md', '# Published\n');
+      const team = join(root, 'team');
+      git(root, ['clone', '-q', '--single-branch', '--branch', 'main', remote, team]);
+      git(team, ['remote', 'set-url', 'origin', join(root, 'unreachable.git')]);
+      const project = makeProject('../team', stateBackend);
+
+      expect(() => resolveSquadState(project)).toThrow(/could not check 'origin' for the team's published state[\s\S]*squad sync --pull/);
+      expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+    });
+
+    it('offline, an orphan clone still adopts its remote-tracking squad-state; a two-layer clone fails, since its notes need the remote', { timeout: 60_000 }, () => {
+      const remote = publishTeam('decisions/inbox/published.md', '# Published\n');
+      const team = join(root, 'team');
+      cloneTeam(remote, team);
+      const published = git(team, ['rev-parse', 'origin/squad-state']);
+      git(team, ['remote', 'set-url', 'origin', join(root, 'unreachable.git')]);
+
+      expect(() => resolveSquadState(makeProject('../team', 'two-layer'))).toThrow(/squad sync --pull/);
+      expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+
+      rmSync(join(root, 'project'), { recursive: true, force: true });
+      clearResolveSquadCache();
+      const ctx = resolveSquadState(makeProject('../team', 'orphan'))!;
+      expect(git(team, ['rev-parse', 'squad-state'])).toBe(published);
+      expect(ctx.backend.read('decisions/inbox/published.md')).toBe('# Published\n');
+    });
   });
 
   describe('fails closed instead of writing into another repository', () => {
