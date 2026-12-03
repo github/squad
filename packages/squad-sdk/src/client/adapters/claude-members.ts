@@ -186,8 +186,22 @@ export function renderClaudeMember(
       (canReadState
         ? `Read your history with \`squad_state_read\` (key \`agents/${id}/history.md\`), not from \`${squadDir}/\`. `
         : `Your history is not available to you here: rely on the spawn prompt. `)
-    : `Before you start, read your charter at \`${charterPath}\` and your history at \`${historyPath}\`. ` +
-      `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `;
+    : canReadState
+      // History is runtime state: on orphan/two-layer it lives on the squad-state branch, and the
+      // working-tree file is an ignored, stale seed (or absent). squad_state_read serves the
+      // configured backend, and reads this same file on the local backend (#2577). The server is bound
+      // to the root it started in, so passing the spawn prompt's TEAM ROOT makes it refuse a read that
+      // would return another checkout's history. The fallback file is current only on the local
+      // backend; on a git backend it's the stale seed, so the member works without it.
+      ? `Before you start, read your charter at \`${charterPath}\`, and read your history with \`squad_state_read\` ` +
+        `(key \`agents/${id}/history.md\`, and \`teamRoot\` set to the TEAM ROOT if the spawn prompt gives one), ` +
+        `which serves the team's state backend. If that tool is unavailable or can't confirm your TEAM ROOT, read ` +
+        `\`${historyPath}\` only when the team keeps its state in files (its \`${squadDir}/config.json\` has no ` +
+        `\`stateBackend\`, or \`"local"\` or its old name \`"worktree"\`); otherwise work from the spawn prompt and say ` +
+        `your history wasn't available. ` +
+        `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `
+      : `Before you start, read your charter at \`${charterPath}\` and your history at \`${historyPath}\`. ` +
+        `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `;
   const linkedCharter = linked ? `\n## Your charter (linked team repository)\n\n${charter.replace(/\r\n?/g, '\n').trim()}\n` : '';
   const notesBlock =
     notes.length > 0
