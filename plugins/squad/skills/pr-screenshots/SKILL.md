@@ -60,7 +60,8 @@ Requirements: Git 2.23 or newer (`git switch --orphan`). Git 2.42 and newer crea
 orphan worktree in one step (`git worktree add --orphan`). Older Git: stop and ask the user
 to upgrade; do not fall back to checking out branches in their worktree.
 
-**Bash** (macOS, Linux, Git Bash):
+**Bash** (macOS, Linux, Git Bash). Save it as a script and run it with `bash`; do not paste
+it into an interactive shell, because `set -e` and `exit` would close that shell:
 
 <!-- pr-screenshots:bash-procedure -->
 ```bash
@@ -76,8 +77,9 @@ if [ "$git_major" -lt 2 ] || { [ "$git_major" -eq 2 ] && [ "$git_minor" -lt 23 ]
 fi
 
 repo_root=$(git rev-parse --show-toplevel)
-if [ "$(git -C "$repo_root" branch --show-current)" = "$BRANCH" ]; then
-  echo "You are on $BRANCH; switch back to your work branch first. Stopping." >&2
+if git -C "$repo_root" worktree list --porcelain | grep -qxF "branch refs/heads/$BRANCH"; then
+  echo "$BRANCH is checked out in another worktree (see 'git worktree list')." >&2
+  echo "Switch back to your work branch, or remove the leftover worktree as described under 'Interrupted run recovery'. Stopping." >&2
   exit 1
 fi
 shopt -s nullglob
@@ -89,16 +91,15 @@ fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/squad-screenshots.XXXXXX")
 wt="$tmp/wt"
+# Cleanup touches only what this run created: its worktree, its local branch, its temp directory.
 cleanup() {
-  git -C "$repo_root" worktree remove --force "$wt" 2>/dev/null || true
-  git -C "$repo_root" worktree prune
+  git -C "$repo_root" worktree remove --force "$wt" >/dev/null 2>&1 || true
   git -C "$repo_root" branch -D "$BRANCH" >/dev/null 2>&1 || true
-  rm -rf "$tmp"
+  rm -rf "$tmp" || true
 }
 trap cleanup EXIT
 
-# Clear leftovers of an interrupted earlier run (local branch only; the remote is handled below).
-git -C "$repo_root" worktree prune
+# A local branch left by an interrupted earlier run; the remote branch is handled below.
 git -C "$repo_root" branch -D "$BRANCH" >/dev/null 2>&1 || true
 
 if [ "$git_major" -gt 2 ] || [ "$git_minor" -ge 42 ]; then
@@ -110,7 +111,7 @@ fi
 
 mkdir -p "$wt/screenshots"
 cp "${pngs[@]}" "$wt/screenshots/"
-git -C "$wt" add screenshots
+git -C "$wt" add -f screenshots   # -f: screenshots/ is usually gitignored
 # --no-verify: the image-only orphan tree has no project files for repository hooks to check.
 git -C "$wt" commit --no-verify -m "screenshots for PR #${PR_NUMBER}"
 
@@ -118,14 +119,14 @@ git -C "$wt" commit --no-verify -m "screenshots for PR #${PR_NUMBER}"
 # commit we just saw on the remote.
 remote_sha=$(git -C "$wt" ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)
 if [ -z "$remote_sha" ]; then
-  git -C "$wt" push origin "HEAD:refs/heads/$BRANCH"
+  git -C "$wt" push --no-verify origin "HEAD:refs/heads/$BRANCH"
 else
-  git -C "$wt" push --force-with-lease="refs/heads/$BRANCH:$remote_sha" origin "HEAD:refs/heads/$BRANCH"
+  git -C "$wt" push --no-verify --force-with-lease="refs/heads/$BRANCH:$remote_sha" origin "HEAD:refs/heads/$BRANCH"
 fi
 echo "Images pushed to $BRANCH"
 ```
 
-**PowerShell** (Windows):
+**PowerShell** (Windows PowerShell 5.1 and PowerShell 7):
 
 <!-- pr-screenshots:powershell-procedure -->
 ```powershell
@@ -133,45 +134,54 @@ $ErrorActionPreference = 'Stop'
 $PrNumber = 123                      # the pull request number
 $SrcDir = 'screenshots'              # directory with the PNGs, relative to the repository root
 $Branch = "squad-screenshots/pr-$PrNumber"
-function Invoke-Git { git @args; if ($LASTEXITCODE -ne 0) { throw "git $args failed ($LASTEXITCODE)" } }
+# Git writes progress to stderr; capture it as text so Windows PowerShell 5.1 does not treat it as an error.
+function Invoke-Git {
+  $ErrorActionPreference = 'Continue'
+  $out = @(git @args 2>&1 | ForEach-Object { "$_" })
+  if ($LASTEXITCODE -ne 0) { throw "git $args failed ($LASTEXITCODE): $($out -join "`n")" }
+  $out
+}
+function Invoke-GitQuiet { $ErrorActionPreference = 'Continue'; git @args 2>&1 | Out-Null }
 
-$v = [regex]::Match((git version), '(\d+)\.(\d+)')
+$v = [regex]::Match((Invoke-Git version), '(\d+)\.(\d+)')
 $gitVersion = [version]"$($v.Groups[1].Value).$($v.Groups[2].Value)"
 if ($gitVersion -lt [version]'2.23') { throw "pr-screenshots needs Git 2.23 or newer (found $gitVersion). Stopping." }
 
-$repoRoot = (git rev-parse --show-toplevel).Trim()
-if ((git -C $repoRoot branch --show-current) -eq $Branch) { throw "You are on $Branch; switch back to your work branch first." }
-$pngs = @(Get-ChildItem -Path (Join-Path $repoRoot $SrcDir) -Filter *.png -File)
+$repoRoot = (Invoke-Git rev-parse --show-toplevel | Select-Object -First 1).Trim()
+if ((Invoke-Git -C $repoRoot worktree list --porcelain) -contains "branch refs/heads/$Branch") {
+  throw "$Branch is checked out in another worktree (see 'git worktree list'). Switch back to your work branch, or remove the leftover worktree as described under 'Interrupted run recovery'."
+}
+$pngs = @(Get-ChildItem -Path (Join-Path $repoRoot $SrcDir) -Filter *.png -File -ErrorAction SilentlyContinue)
 if ($pngs.Count -eq 0) { throw "No PNG files in $(Join-Path $repoRoot $SrcDir). Stopping." }
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("squad-screenshots-" + [guid]::NewGuid())
 $wt = Join-Path $tmp 'wt'
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-  # Clear leftovers of an interrupted earlier run (local branch only).
-  Invoke-Git -C $repoRoot worktree prune
-  if (git -C $repoRoot branch --list $Branch) { Invoke-Git -C $repoRoot branch -D $Branch | Out-Null }
+  # A local branch left by an interrupted earlier run; the remote branch is handled below.
+  Invoke-GitQuiet -C $repoRoot branch -D $Branch
   if ($gitVersion -ge [version]'2.42') {
-    Invoke-Git -C $repoRoot worktree add --orphan -b $Branch $wt
+    Invoke-Git -C $repoRoot worktree add --orphan -b $Branch $wt | Out-Null
   } else {
-    Invoke-Git -C $repoRoot worktree add --detach $wt
-    Invoke-Git -C $wt switch --orphan $Branch   # affects the temp worktree only
+    Invoke-Git -C $repoRoot worktree add --detach $wt | Out-Null
+    Invoke-Git -C $wt switch --orphan $Branch | Out-Null   # affects the temp worktree only
   }
   New-Item -ItemType Directory -Path (Join-Path $wt 'screenshots') | Out-Null
   $pngs | Copy-Item -Destination (Join-Path $wt 'screenshots')
-  Invoke-Git -C $wt add screenshots
-  Invoke-Git -C $wt commit --no-verify -m "screenshots for PR #$PrNumber"
+  Invoke-Git -C $wt add -f screenshots | Out-Null
+  Invoke-Git -C $wt commit --no-verify -m "screenshots for PR #$PrNumber" | Out-Null
 
-  $remoteSha = ((git -C $wt ls-remote --heads origin "refs/heads/$Branch") -split "`t")[0]
+  $remoteSha = ((Invoke-Git -C $wt ls-remote --heads origin "refs/heads/$Branch") -join '' -split "`t")[0]
   if (-not $remoteSha) {
-    Invoke-Git -C $wt push origin "HEAD:refs/heads/$Branch"
+    Invoke-Git -C $wt push --no-verify origin "HEAD:refs/heads/$Branch" | Out-Null
   } else {
-    Invoke-Git -C $wt push "--force-with-lease=refs/heads/${Branch}:$remoteSha" origin "HEAD:refs/heads/$Branch"
+    Invoke-Git -C $wt push --no-verify "--force-with-lease=refs/heads/${Branch}:$remoteSha" origin "HEAD:refs/heads/$Branch" | Out-Null
   }
+  "Images pushed to $Branch"
 } finally {
-  if (Test-Path $wt) { git -C $repoRoot worktree remove --force $wt }
-  git -C $repoRoot worktree prune
-  if (git -C $repoRoot branch --list $Branch) { git -C $repoRoot branch -D $Branch | Out-Null }
+  # Cleanup touches only what this run created: its worktree, its local branch, its temp directory.
+  Invoke-GitQuiet -C $repoRoot worktree remove --force $wt
+  Invoke-GitQuiet -C $repoRoot branch -D $Branch
   Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
 ```
@@ -186,10 +196,13 @@ These URLs render only for viewers who can read the repository; in a private rep
 people without access see broken images.
 
 **Interrupted run recovery.** The procedure never changes the user's branch, index or files,
-so an interrupted run can leave at most a temporary worktree and a local
-`squad-screenshots/pr-<N>` branch. Check with `git worktree list`; remove leftovers with
-`git worktree remove --force <path>` (or delete the directory), then `git worktree prune`
-and `git branch -D squad-screenshots/pr-<N>`. Re-running the procedure also clears them.
+and its cleanup removes only the worktree, local branch and temporary directory it created.
+If the run was killed before cleanup, at most a temporary `squad-screenshots` worktree and a
+local `squad-screenshots/pr-<N>` branch remain, and the next run stops with a message. Find the
+leftover with `git worktree list`, remove only that entry with
+`git worktree remove --force <path-from-the-list>` (this works even if its directory is gone),
+then run `git branch -D squad-screenshots/pr-<N>` and re-run the procedure. Do not clean up with
+repository-wide worktree commands: they can discard the records of the user's other worktrees.
 
 ### 3. Embed in PR description
 

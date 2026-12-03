@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -34,6 +34,7 @@ describe('pr-screenshots skill (#2555)', () => {
     expect(text).not.toMatch(/checkout --orphan/);
     expect(text).not.toMatch(/git reset/);
     expect(text).not.toContain('screenshots-temp');
+    expect(text).not.toMatch(/worktree prune/);
     expect(text).toContain('git -C "$repo_root" worktree add');
     expect(text).toContain('worktree remove --force');
     expect(text).toContain('squad-screenshots/pr-');
@@ -89,6 +90,12 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
     writeFileSync(path.join(repo, 'local.env'), 'ignored\n');
     mkdirSync(path.join(repo, 'screenshots'));
     writeFileSync(path.join(repo, 'screenshots', 'page.png'), 'png-1');
+    // A user's linked worktree with staged work, moved without `git worktree move`:
+    // only its admin records in .git/worktrees keep that work recoverable.
+    git(repo, 'worktree', 'add', '-q', '-b', 'other', path.join(base, 'other'));
+    writeFileSync(path.join(base, 'other', 'app.txt'), 'other staged\n');
+    git(path.join(base, 'other'), 'add', 'app.txt');
+    renameSync(path.join(base, 'other'), path.join(base, 'other-moved'));
   });
 
   afterEach(() => {
@@ -104,6 +111,7 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
     files: ['app.txt', 'staged.txt', 'new.txt', 'local.env'].map((f) => readFileSync(path.join(repo, f), 'utf8')),
     stash: git(repo, 'stash', 'list'),
     worktrees: git(repo, 'worktree', 'list'),
+    movedWorktreeIndex: existsSync(path.join(repo, '.git', 'worktrees', 'other', 'index')),
     branches: git(repo, 'branch', '--list'),
   });
 
@@ -164,6 +172,25 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
     expect(r.stderr).toContain('needs Git 2.23 or newer');
     expectUntouched(before);
     expect(git(base, '--git-dir', remote, 'branch', '--list')).toBe('');
+  });
+
+  it('stops without changes when a leftover worktree still holds the PR branch', () => {
+    const leftover = path.join(base, 'tmp', 'leftover');
+    git(repo, 'worktree', 'add', '-q', '--orphan', '-b', 'squad-screenshots/pr-42', leftover);
+    const before = snapshot();
+    const r = runBash();
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('Interrupted run recovery');
+    expect(snapshot()).toEqual(before);
+    expect(git(base, '--git-dir', remote, 'branch', '--list')).toBe('');
+  });
+
+  it('clears a stale local PR branch from an interrupted run', () => {
+    git(repo, 'branch', 'squad-screenshots/pr-42');
+    const r = runBash();
+    expect(r.status, r.stderr).toBe(0);
+    expect(git(repo, 'branch', '--list', 'squad-screenshots/*')).toBe('');
+    expect(remoteImage()).toBe('png-1');
   });
 
   const hasPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0;
