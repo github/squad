@@ -36,7 +36,7 @@ This migrates existing state, creates the orphan branch, and installs git hooks 
 When you choose `orphan` or `two-layer`:
 - **Git hooks** (pre-push, post-merge, post-checkout, post-rewrite, pre-commit, post-commit) are installed in `.git/hooks/`
 - The sync hooks (pre-push, post-merge, post-checkout, post-rewrite) keep the `squad-state` branch in sync automatically when you push/pull
-- The **pre-commit** hook guards against accidentally staging two-layer mutable state (decisions, histories, casting, routing) into a working-tree commit — it refuses with an explanation if detected
+- The **pre-commit** hook guards against accidentally staging two-layer mutable state (`decisions.md`, agent histories, `memory/`, `identity/`) into a working-tree commit — it refuses with an explanation if detected. Casting and routing are static configuration and stay committable on your normal branch
 - The **post-commit** hook flushes any pending two-layer state onto the orphan branch after each commit (best-effort, never blocks)
 - Hooks chain with existing hooks (husky, etc.) — nothing is overwritten
 

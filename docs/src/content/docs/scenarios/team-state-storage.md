@@ -105,7 +105,7 @@ State lives on a dedicated orphan branch (`squad-state` by default). This branch
 Combines an orphan branch for durable file-per-state storage with git notes for best-effort commit annotations. This is the team-safe option.
 
 **How it works:**
-- Durable squad state (decisions, agent histories, casting, routing) lives on the orphan branch with per-file granularity — fully mergeable by Git
+- Durable squad state (decisions, agent histories, memory, identity) lives on the orphan branch with per-file granularity — fully mergeable by Git. Casting and routing are static configuration and stay on your normal branch
 - Git notes on commits provide lightweight "why this commit" annotations
 - Git hooks prevent accidentally staging squad state into a working-tree commit and flush pending state after each commit
 
