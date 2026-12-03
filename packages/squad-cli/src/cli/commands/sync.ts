@@ -10,11 +10,15 @@
  * - For two-layer, also syncs refs/notes/squad* namespaces
  * - Uses fast-forward-only semantics to avoid data loss on divergence
  * - Recursion guard via SQUAD_SYNC_ACTIVE env var
+ * - A linked project on a git backend keeps its state in the team repo (#2320), so
+ *   sync runs there, not in the project repo
  */
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import { resolveSquadState } from '@bradygaster/squad-sdk';
+import { resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
 
 const SQUAD_SYNC_ENV = 'SQUAD_SYNC_ACTIVE';
 const STATE_BRANCH_PREFIX = 'squad-state';
@@ -27,17 +31,29 @@ export interface SyncOptions {
 }
 
 /**
- * Detect the configured state backend from .squad/config.json
+ * Detect the configured state backend from the squad dir's config.json
  */
-function detectBackend(cwd: string): string | null {
+function detectBackend(squadDir: string): string | null {
   try {
-    const configPath = path.join(cwd, '.squad', 'config.json');
+    const configPath = path.join(squadDir, 'config.json');
     const raw = fs.readFileSync(configPath, 'utf-8');
     const config = JSON.parse(raw);
     return config.stateBackend || null;
   } catch {
     return null;
   }
+}
+
+/**
+ * The repository whose squad-state branch and notes to sync. For a linked project on a git
+ * backend, the state lives in the team repo (#2320); resolving it also validates the team repo,
+ * and its error explains what to fix. Unlinked projects sync their own repository, as before.
+ * Resolution doesn't adopt published state here: sync fetches it itself, from the remote that was
+ * asked for (`--remote`) rather than the one resolution would pick.
+ */
+function stateRepoRoot(cwd: string, projectRoot: string, linked: boolean): string {
+  if (!linked) return projectRoot;
+  return resolveSquadState(cwd, undefined, { adoptPublishedState: false })?.stateRepoRoot ?? projectRoot;
 }
 
 /**
@@ -221,8 +237,14 @@ function syncPush(cwd: string, remote: string, backend: string | null, quiet: bo
         cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
       });
       if (!quiet) console.log('  ✓ notes pushed');
-    } catch {
-      // Notes may not exist yet — not an error
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? String((err as { stderr?: unknown }).stderr || err.message) : String(err);
+      // A clone with no Squad notes pushes nothing and succeeds, so any failure here is real.
+      if (msg.includes('non-fast-forward') || msg.includes('fetch first')) {
+        if (!quiet) console.log(`  ⚠ notes push rejected (non-fast-forward): the remote's Squad notes have history this clone doesn't have, so they were not pushed.`);
+      } else if (!quiet) {
+        console.log(`  ⚠ notes push failed: ${msg.trim()}`);
+      }
     }
   }
 }
@@ -239,9 +261,12 @@ export async function runSync(options: SyncOptions): Promise<void> {
 
   try {
     const cwd = options.cwd || process.cwd();
-    const repoRoot = getRepoRoot(cwd);
-    const remote = options.remote || resolveRemote(repoRoot);
-    const backend = detectBackend(repoRoot);
+    const projectRoot = getRepoRoot(cwd);
+    // The squad this cwd uses, as every other command resolves it: it can sit in a monorepo
+    // subfolder or come from the main worktree, so the git root's .squad isn't necessarily it.
+    const paths = resolveSquadPaths(cwd);
+    const backend = detectBackend(paths?.projectDir ?? path.join(projectRoot, '.squad'));
+    const linked = paths?.mode === 'remote';
     const quiet = options.quiet ?? false;
 
     // Skip sync for backends that don't need it
@@ -250,7 +275,10 @@ export async function runSync(options: SyncOptions): Promise<void> {
       return;
     }
 
-    if (!quiet) console.log(`squad sync: ${options.direction} (remote: ${remote}, backend: ${backend || 'orphan'})`);
+    const repoRoot = stateRepoRoot(cwd, projectRoot, linked);
+    const remote = options.remote || resolveRemote(repoRoot);
+    const where = repoRoot === projectRoot ? '' : `, team repo: ${repoRoot}`;
+    if (!quiet) console.log(`squad sync: ${options.direction} (remote: ${remote}, backend: ${backend || 'orphan'}${where})`);
 
     if (options.direction === 'pull' || options.direction === 'both') {
       syncPull(repoRoot, remote, backend, quiet);
