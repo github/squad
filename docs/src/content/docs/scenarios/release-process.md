@@ -131,9 +131,10 @@ gh run watch
 ```
 
 The workflow computes the next immutable `X.Y.Z-insider.N` version, publishes
-both npm packages, creates a GitHub prerelease, uploads standalone archives,
-updates `squad-insider` in Homebrew, and opens or reuses the
-`bradygaster.Squad.Insider` WinGet PR.
+both npm packages, creates a GitHub prerelease, and uploads standalone
+archives. It does not enable `publish_package_managers` when it calls
+`squad-standalone-release.yml`, so it does not update the `squad-insider`
+Homebrew cask or open a `bradygaster.Squad.Insider` WinGet PR.
 
 ## Publish stable
 
