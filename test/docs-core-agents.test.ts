@@ -1,7 +1,7 @@
 /**
  * Core-agent docs guard (#2181).
  *
- * Every squad gets four always-on built-in members: Scribe, Ralph, Rai and Fact Checker
+ * New squads get four built-in members: Scribe, Ralph, Rai and Fact Checker
  * (.squad-templates/squad.agent.md and the coordinator-init-mode skill). The docs pages that
  * introduce the built-in members must cover all four, not just Scribe and Ralph.
  */
@@ -31,6 +31,17 @@ describe('core agent documentation', () => {
       for (const name of CORE_AGENTS) {
         expect(text).toMatch(new RegExp(`^### ${name}$`, 'm'));
       }
+    },
+  );
+
+  it.each(['concepts/your-team.md', 'features/team-setup.md'])(
+    '%s default composition table lists each built-in member',
+    (page) => {
+      const text = read(page);
+      for (const name of CORE_AGENTS) {
+        expect(text).toMatch(new RegExp(`^\\| \\*\\*${name}\\*\\* \\|`, 'm'));
+      }
+      expect(text).toContain('../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster');
     },
   );
 });
