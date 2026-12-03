@@ -19,8 +19,8 @@
  * @module test/build-command
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
-import {
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs, {
   mkdtempSync,
   writeFileSync,
   readFileSync,
@@ -32,6 +32,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
 
 import type {
   TeamDefinition,
@@ -763,5 +764,163 @@ describe('squad build --watch (#2192)', () => {
 
     expect(readFileSync(join(squadDir, 'team.md'), 'utf-8')).toContain('Updated Watch Team');
     expect(readFileSync(join(squadDir, 'agents', 'watcher', 'charter.md'), 'utf-8')).toContain('Updated Architect');
+  });
+
+  const makeWatchConfigJs = (teamName: string, preamble = '') => `${preamble}
+export default {
+  version: '1.0.0',
+  team: { name: ${JSON.stringify(teamName)}, description: 'Watch test team' },
+  agents: [
+    { name: 'watcher', role: 'Builder', charter: 'Watches the build pipeline.' }
+  ]
+};\n`;
+
+  const withTimeout = <T,>(promise: Promise<T>, message: string, ms = 5000): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<T>((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
+    ]);
+
+  it('coalesces a burst of saves inside the debounce window into one rebuild with the final content (#2537)', async () => {
+    const root = makeTmpDir();
+    const squadDir = scaffoldSquadDir(root);
+    const configPath = join(root, 'squad.config.js');
+    writeFileSync(configPath, makeWatchConfigJs('Burst Team 0'), 'utf-8');
+
+    const { runBuild: runCliBuild } = await import('../packages/squad-cli/src/cli/commands/build.js');
+    const controller = new AbortController();
+    const rebuilds: string[] = [];
+    let resolveFirst!: () => void;
+    const firstRebuild = new Promise<void>((resolve) => { resolveFirst = resolve; });
+
+    const watchTask = runCliBuild(root, {
+      watch: true,
+      signal: controller.signal,
+      debounceMs: 150,
+      onWatchReady: () => {
+        setTimeout(() => {
+          for (let i = 1; i <= 5; i++) {
+            writeFileSync(configPath, makeWatchConfigJs(`Burst Team ${i}`), 'utf-8');
+          }
+        }, 40);
+      },
+      onRebuild: () => {
+        rebuilds.push(readFileSync(join(squadDir, 'team.md'), 'utf-8'));
+        resolveFirst();
+      },
+    });
+
+    try {
+      await withTimeout(firstRebuild, 'Timed out waiting for burst rebuild');
+      // Give any stray watcher events time to trigger an (incorrect) extra rebuild.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    } finally {
+      controller.abort();
+      await watchTask;
+    }
+
+    expect(rebuilds).toHaveLength(1);
+    expect(rebuilds[0]).toContain('Burst Team 5');
+  });
+
+  it('resolves only after an in-flight rebuild settles and writes nothing after abort (#2537)', async () => {
+    const root = makeTmpDir();
+    const squadDir = scaffoldSquadDir(root);
+    const configPath = join(root, 'squad.config.js');
+    writeFileSync(configPath, makeWatchConfigJs('Abort Team Initial'), 'utf-8');
+
+    const state = globalThis as typeof globalThis & { __squad2537Started?: boolean; __squad2537Loaded?: boolean };
+    state.__squad2537Started = false;
+    state.__squad2537Loaded = false;
+    const slowPreamble = `globalThis.__squad2537Started = true;
+await new Promise((resolve) => setTimeout(resolve, 300));
+globalThis.__squad2537Loaded = true;`;
+
+    const { runBuild: runCliBuild } = await import('../packages/squad-cli/src/cli/commands/build.js');
+    const controller = new AbortController();
+    let rebuildCount = 0;
+
+    const watchTask = runCliBuild(root, {
+      watch: true,
+      signal: controller.signal,
+      debounceMs: 25,
+      onWatchReady: () => {
+        setTimeout(() => {
+          writeFileSync(configPath, makeWatchConfigJs('Abort Team Updated', slowPreamble), 'utf-8');
+        }, 40);
+      },
+      onRebuild: () => { rebuildCount++; },
+    });
+
+    try {
+      await withTimeout(new Promise<void>((resolve) => {
+        const poll = setInterval(() => {
+          if (state.__squad2537Started) { clearInterval(poll); resolve(); }
+        }, 5);
+      }), 'Timed out waiting for rebuild to start');
+    } finally {
+      controller.abort();
+    }
+    await watchTask;
+
+    expect(state.__squad2537Loaded).toBe(true);
+    const teamMd = readFileSync(join(squadDir, 'team.md'), 'utf-8');
+    expect(teamMd).toContain('Abort Team Initial');
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(readFileSync(join(squadDir, 'team.md'), 'utf-8')).toBe(teamMd);
+    expect(rebuildCount).toBe(0);
+  });
+
+  it('performs no synchronous fs I/O during a rebuild (#2537)', async () => {
+    const root = makeTmpDir();
+    const squadDir = scaffoldSquadDir(root);
+    const configPath = join(root, 'squad.config.js');
+    writeFileSync(configPath, makeWatchConfigJs('Sync Team Initial'), 'utf-8');
+
+    const { runBuild: runCliBuild } = await import('../packages/squad-cli/src/cli/commands/build.js');
+    const controller = new AbortController();
+    const syncCalls: string[] = [];
+    const spies: Array<{ mockRestore: () => void }> = [];
+    const restoreSpies = () => {
+      while (spies.length) spies.pop()!.mockRestore();
+      syncBuiltinESMExports();
+    };
+
+    let resolveRebuild!: () => void;
+    const rebuildPromise = new Promise<void>((resolve) => { resolveRebuild = resolve; });
+
+    const watchTask = runCliBuild(root, {
+      watch: true,
+      signal: controller.signal,
+      debounceMs: 25,
+      onWatchReady: () => {
+        for (const name of ['readFileSync', 'writeFileSync', 'mkdirSync', 'existsSync'] as const) {
+          const original = fs[name] as (...args: unknown[]) => unknown;
+          spies.push(vi.spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
+            if (String(args[0]).startsWith(root)) syncCalls.push(`${name}(${String(args[0])})`);
+            return original.apply(fs, args);
+          }) as never));
+        }
+        syncBuiltinESMExports();
+        setTimeout(() => {
+          void fs.promises.writeFile(configPath, makeWatchConfigJs('Sync Team Updated'), 'utf-8');
+        }, 40);
+      },
+      onRebuild: () => {
+        resolveRebuild();
+      },
+    });
+
+    try {
+      await withTimeout(rebuildPromise, 'Timed out waiting for rebuild');
+    } finally {
+      restoreSpies();
+      controller.abort();
+      await watchTask;
+    }
+
+    expect(readFileSync(join(squadDir, 'team.md'), 'utf-8')).toContain('Sync Team Updated');
+    expect(syncCalls).toEqual([]);
   });
 });
