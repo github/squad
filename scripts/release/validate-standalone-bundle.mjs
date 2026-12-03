@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { verifyDoctorCrlf } from './verify-doctor-crlf.mjs';
 
 const arg = (name, required = true) => {
   const index = process.argv.indexOf(name);
@@ -93,6 +94,7 @@ try {
   if (new Set(Object.values(doctorExitCodes)).size !== 1) {
     throw new Error(`Standalone doctor launchers returned different exit codes: ${JSON.stringify(doctorExitCodes)}`);
   }
+  verifyDoctorCrlf(launcher, smokeRoot);
   const probes = await Promise.all([
     probeBridge('squad_state', smokeRoot, homeDir),
     probeBridge('squad_state_duplicate', smokeRoot, homeDir),

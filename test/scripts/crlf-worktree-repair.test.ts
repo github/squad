@@ -113,7 +113,7 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     expect(result?.message).not.toContain('--eol "*.mjs"');
   });
 
-  it.each(['npm-global', 'standalone'])('gives read-only recovery guidance for %s users', install => {
+  it('gives read-only recovery guidance through the Doctor CLI', () => {
     const dir = makeRepo();
     mkdirSync(join(dir, '.squad'));
     const file = join(dir, 'tool.mjs');
@@ -128,11 +128,6 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
 
     const env = { ...process.env };
     delete env['SQUAD_STANDALONE_HOME'];
-    if (install === 'standalone') {
-      const bundleDir = join(dir, 'standalone bundle');
-      mkdirSync(bundleDir);
-      env['SQUAD_STANDALONE_HOME'] = bundleDir;
-    }
     const result = spawnSync(process.execPath, [CLI_ENTRY, 'doctor'], {
       cwd: dir,
       env,
