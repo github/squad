@@ -84,10 +84,14 @@ describe('squad upgrade with a customized Scribe charter', () => {
     const spawn = scribePrompt(coordinator, '**Scribe Spawn Template**');
     expect(scribePrompt(reference, '**Spawn Scribe**')).toBe(spawn);
 
-    // It sends Scribe to the live charter, so team-specific duties are still read, and it no longer
-    // asks for the retired ones itself: its task list is merge, verify, and no commits of state.
+    // It sends Scribe to the live charter, so team-specific duties are still read, and it says the
+    // retired ones stay retired even though this charter still lists a session log. Its own task
+    // list is merge, verify then delete, and no commits of state.
     expect(spawn).toContain('Read .squad/agents/scribe/charter.md');
-    expect(spawn).toMatch(/DECISION INBOX/);
-    expect(spawn).not.toMatch(/session log|orchestration log|\.squad\/log\/|archive|history\.md/i);
+    const retiredLine = spawn.split('\n').find((line) => line.includes("Your charter's team-specific duties still apply")) ?? '';
+    expect(retiredLine).toMatch(/except retired ones, even if your charter lists them: no session or orchestration logs, no writes to other agents' `history\.md`, no archiving/);
+    const tasks = spawn.split('\n').filter((line) => line !== retiredLine).join('\n');
+    expect(tasks).toMatch(/DECISION INBOX/);
+    expect(tasks).not.toMatch(/session log|orchestration log|\.squad\/log\/|archive|history\.md/i);
   }, 120_000);
 });

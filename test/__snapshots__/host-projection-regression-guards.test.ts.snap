@@ -4,7 +4,7 @@ exports[`host projection regression guards (#2438) > guard 1: the Copilot projec
 {
   ".copilot/mcp-config.json": "c68ab872f9f9b0a4ff12b221ee8bccb6dfec1bf1b886f05971935d5bc48b33e6",
   ".gitattributes": "fe8886d03bd8d8c7fb0b274cb8748fe4c97b08ce8b55c2aa72a2e173a0235ce3",
-  ".github/agents/squad.agent.md": "fa652dfff8390f9ad81478f5c59b25e8b0f7d170b6f867ad2dabc666dcb8c075",
+  ".github/agents/squad.agent.md": "e98899f9a3135f493dded708fd6341fde33ba39d1a4a27cebff03ea19c184f66",
   ".github/skills/agent-collaboration/SKILL.md": "be2353a077d5efb7d61f059c978c78e9b536cab357d0d0c965b54eb163a47bb2",
   ".github/skills/coordinator-init-mode/SKILL.md": "8b65780dacdf95144cc64fedba1ca22c7a939875f94e3e6562b84301bea53a93",
   ".github/skills/coordinator-response-mode/SKILL.md": "0be5f6ac5e3ad7c8b818770a72fa8bf3693196c23c9bba1ae7675caabd73e8c1",

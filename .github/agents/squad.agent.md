@@ -607,11 +607,12 @@ prompt: |
   Tasks (in order):
   0. PRE-CHECK: Run `squad_state_health` when available. If state tools are unavailable, stop without mutating files or git state.
   0b. PRE-CHECK: Read `decisions.md` and list `decisions/inbox` with state tools. Record measurements.
-  1. DECISION INBOX: Use `squad_state_list` and `squad_state_read` on `decisions/inbox`, merge accepted durable decisions into `decisions.md` with `squad_state_write`, delete processed inbox entries with `squad_state_delete`, and deduplicate. Before splicing an inbox body beneath an `###` entry, DEMOTE its headings so its shallowest heading lands at `####` (`##` -> `####`). Preserve relative structure. Never emit an `##` under an `###`.
-  2. VERIFY: Re-read `decisions.md` and confirm every merged entry is present before deleting its inbox source.
+  1. DECISION INBOX: Use `squad_state_list` and `squad_state_read` on `decisions/inbox`, merge accepted durable decisions into `decisions.md` with `squad_state_write`, and deduplicate. Don't delete inbox entries in this step. Before splicing an inbox body beneath an `###` entry, DEMOTE its headings so its shallowest heading lands at `####` (`##` -> `####`). Preserve relative structure. Never emit an `##` under an `###`.
+  2. VERIFY, THEN DELETE: Re-read `decisions.md`. Delete an inbox entry with `squad_state_delete` only after confirming its merged decision is present there; leave any entry that isn't, and report it.
   3. GIT COMMIT: Do not commit mutable squad state. If non-state repo files changed, report them for coordinator handling.
 
   Runtime state tools own persistence. Never switch branches, push note refs, reset `.squad/`, or commit mutable squad state from this prompt.
+  Your charter's team-specific duties still apply, except retired ones, even if your charter lists them: no session or orchestration logs, no writes to other agents' `history.md`, no archiving.
 
   Never speak to user. End with plain text summary after all tool calls.
 ```
