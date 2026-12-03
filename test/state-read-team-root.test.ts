@@ -123,4 +123,50 @@ describe('squad_state_read with teamRoot', () => {
     const a = team('a', 'local');
     expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: path.join(tmp, 'nowhere') })).toEqual({ text: REFUSED, isError: true });
   });
+
+  it('refuses a squad-folder TEAM ROOT that is not the served squad dir, such as a missing .ai-team next to .squad', async () => {
+    const a = team('a', 'local');
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas in A\n' });
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: path.join(a, '.ai-team') })).toEqual({ text: REFUSED, isError: true });
+  });
+
+  it('serves a worktree whose config says teamRoot ".", the "not linked" sentinel', async () => {
+    const a = team('a', 'orphan');
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas on squad-state\n' });
+    const wt = worktree(a, { stateBackend: 'orphan', teamRoot: '.' });
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: wt })).toEqual({ text: '# Dallas on squad-state\n', isError: false });
+  }, 60_000);
+
+  it('serves a worktree of a legacy .ai-team team on a git backend', async () => {
+    const a = path.join(tmp, 'legacy');
+    fs.mkdirSync(path.join(a, '.ai-team'), { recursive: true });
+    git(a, 'init', '-q', '-b', 'main');
+    git(a, 'config', 'user.name', 'Test');
+    git(a, 'config', 'user.email', 'test@example.com');
+    fs.writeFileSync(path.join(a, '.ai-team', 'config.json'), JSON.stringify({ version: 1, stateBackend: 'orphan' }));
+    git(a, 'add', '-A');
+    git(a, 'commit', '-q', '-m', 'init');
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas on squad-state\n' });
+    const wt = worktree(a);
+    const served = { text: '# Dallas on squad-state\n', isError: false };
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: wt })).toEqual(served);
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: path.join(wt, '.ai-team') })).toEqual(served);
+  }, 60_000);
+
+  it('serves the same subfolder squad in another worktree of a monorepo, and nothing else there', async () => {
+    const mono = path.join(tmp, 'mono');
+    const api = path.join(mono, 'packages', 'api');
+    fs.mkdirSync(path.join(api, '.squad'), { recursive: true });
+    git(mono, 'init', '-q', '-b', 'main');
+    git(mono, 'config', 'user.name', 'Test');
+    git(mono, 'config', 'user.email', 'test@example.com');
+    fs.writeFileSync(path.join(api, '.squad', 'config.json'), JSON.stringify({ version: 1, stateBackend: 'orphan' }));
+    git(mono, 'add', '-A');
+    git(mono, 'commit', '-q', '-m', 'init');
+    await call(api, 'squad_state_write', { key: KEY, content: '# Dallas on squad-state\n' });
+    const wt = worktree(mono);
+    expect(await call(api, 'squad_state_read', { key: KEY, teamRoot: path.join(wt, 'packages', 'api') }))
+      .toEqual({ text: '# Dallas on squad-state\n', isError: false });
+    expect(await call(api, 'squad_state_read', { key: KEY, teamRoot: wt })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
 });
