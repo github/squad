@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, symlinkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -37,9 +37,13 @@ describe('pr-screenshots skill (#2555)', () => {
     // Prune is kept but guarded: it runs only when its dry run lists nothing but this run's record.
     expect(text).not.toMatch(/worktree prune --expire/);
     expect(text).toContain('worktree prune --dry-run --verbose');
-    expect(text).toContain('git -C "$repo_root" worktree prune ||');
-    expect(text).toContain('Invoke-GitQuiet -C $repoRoot worktree prune');
-    expect(text).toContain('git -C "$repo_root" worktree add');
+    expect(text).toContain('tgit -C "$repo_root" worktree prune ||');
+    expect(text).toContain('Invoke-GitQuiet -c $noHooks -C $repoRoot worktree prune');
+    expect(text).toContain('tgit -C "$repo_root" worktree add');
+    // Hooks are off on the temp worktree; only this run's scratch branch is ever deleted.
+    expect(text).toContain('core.hooksPath=');
+    expect(text).toContain('branch -D "$scratch"');
+    expect(text).not.toMatch(/branch -D "\$BRANCH"/);
     expect(text).toContain('worktree remove --force');
     expect(text).toContain('squad-screenshots/pr-');
   });
@@ -181,35 +185,84 @@ describe.skipIf(process.platform === 'win32')('pr-screenshots documented procedu
     expect(git(base, '--git-dir', remote, 'branch', '--list')).toBe('');
   });
 
-  it('stops without changes when a leftover worktree still holds the PR branch', () => {
-    const leftover = path.join(base, 'tmp', 'leftover');
-    git(repo, 'worktree', 'add', '-q', '--orphan', '-b', 'squad-screenshots/pr-42', leftover);
+  it('is not blocked by, and leaves alone, a leftover worktree from an interrupted run', () => {
+    // --detach + switch --orphan instead of `worktree add --orphan`, which needs Git 2.42.
+    const leftover = path.join(base, 'leftover');
+    git(repo, 'worktree', 'add', '-q', '--detach', leftover);
+    git(leftover, 'switch', '-q', '--orphan', 'squad-screenshots-tmp/pr-42-old');
     const before = snapshot();
     const r = runBash();
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toContain('Interrupted run recovery');
-    expect(snapshot()).toEqual(before);
-    expect(git(base, '--git-dir', remote, 'branch', '--list')).toBe('');
+    expect(r.status, r.stderr).toBe(0);
+    expectUntouched(before);
+    expect(existsSync(leftover)).toBe(true);
+    expect(remoteImage()).toBe('png-1');
   });
 
-  it('clears a stale local PR branch from an interrupted run', () => {
+  it("never deletes or reuses the user's own local branch named like the PR branch", () => {
     git(repo, 'branch', 'squad-screenshots/pr-42');
+    const userSha = git(repo, 'rev-parse', 'squad-screenshots/pr-42');
+    const before = snapshot();
     const r = runBash();
     expect(r.status, r.stderr).toBe(0);
-    expect(git(repo, 'branch', '--list', 'squad-screenshots/*')).toBe('');
+    expectUntouched(before);
+    expect(git(repo, 'rev-parse', 'squad-screenshots/pr-42')).toBe(userSha);
+    expect(git(repo, 'branch', '--list', 'squad-screenshots-tmp/*')).toBe('');
     expect(remoteImage()).toBe('png-1');
   });
 
   it("prunes this run's own stale record when worktree remove leaves one behind", () => {
-    git(repo, 'worktree', 'repair', path.join(base, 'other-moved'));
+    // Move the user's worktree back so its record is valid again (`git worktree repair` needs Git 2.29).
+    renameSync(path.join(base, 'other-moved'), path.join(base, 'other'));
     const before = snapshot();
     // Simulate a remove that deletes the directory but fails before dropping the record.
-    const failingRemove = 'if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then rm -rf "$6"; exit 1; fi\n';
+    // Args: -c core.hooksPath=... -C <repo> worktree remove --force <wt>
+    const failingRemove = 'if [ "$5" = "worktree" ] && [ "$6" = "remove" ]; then rm -rf "$8"; exit 1; fi\n';
     const r = runBash(fakeGit(git(repo, 'version').replace('git version ', '').trim(), failingRemove));
     expect(r.status, r.stderr).toBe(0);
     expect(r.stderr).not.toContain('Skipped git worktree prune');
     expectUntouched(before);
     expect(git(repo, 'worktree', 'prune', '--dry-run', '--verbose')).toBe('');
+  });
+
+  it.each([
+    ['a parent directory', '..'],
+    ['an absolute path', '/tmp'],
+    ['a symlinked directory', 'linked-shots'],
+  ])('refuses to publish from %s outside the repository', (_name, srcDir) => {
+    mkdirSync(path.join(base, 'outside'));
+    writeFileSync(path.join(base, 'outside', 'secret.png'), 'secret');
+    symlinkSync(path.join(base, 'outside'), path.join(repo, 'linked-shots'));
+    writeFileSync(path.join(base, 'top.png'), 'secret');
+    const before = snapshot();
+    const r = runBash({ SRC_DIR: srcDir });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/outside the repository|relative to the repository root/);
+    expectUntouched(before);
+    expect(git(base, '--git-dir', remote, 'branch', '--list')).toBe('');
+  });
+
+  it('refuses to publish a symlinked PNG', () => {
+    writeFileSync(path.join(base, 'secret.txt'), 'secret');
+    symlinkSync(path.join(base, 'secret.txt'), path.join(repo, 'screenshots', 'leak.png'));
+    const before = snapshot();
+    const r = runBash();
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain('symlink');
+    expectUntouched(before);
+    expect(git(base, '--git-dir', remote, 'branch', '--list')).toBe('');
+  });
+
+  it.each([['current Git', ''], ['the pre-2.42 fallback', '2.30.0']])('runs no repository hooks with %s', (_name, version) => {
+    const marker = path.join(base, 'hook-ran');
+    for (const hook of ['post-checkout', 'prepare-commit-msg', 'commit-msg', 'pre-commit', 'post-commit', 'pre-push', 'reference-transaction']) {
+      const file = path.join(repo, '.git', 'hooks', hook);
+      writeFileSync(file, `#!/bin/sh\necho ${hook} >> "${marker}"\n`);
+      chmodSync(file, 0o755);
+    }
+    const r = runBash(version ? fakeGit(version) : {});
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(marker) ? readFileSync(marker, 'utf8') : '').toBe('');
+    expect(remoteImage()).toBe('png-1');
   });
 
   const hasPwsh = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0;
