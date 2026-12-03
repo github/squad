@@ -105,9 +105,28 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
       .map((f) => `.squad-templates/${f.replace(/\\/g, '/')}`)
       .filter((f) => statSync(resolve(ROOT, f)).isFile());
     expect(files.length).toBeGreaterThan(50);
+    // Retired lines that carry variable text, such as the model in a spawn announcement
+    // (`📋 Scribe ({model} · task-auto) — logging session`).
+    const retiredPatterns = [/\bScribe\b[^\n]*—\s*logging session/];
     for (const file of files) {
       const text = read(file);
       for (const phrase of retired) expect(text, `${file}: ${phrase}`).not.toContain(phrase);
+      for (const pattern of retiredPatterns) expect(text, `${file}: ${pattern}`).not.toMatch(pattern);
+    }
+  });
+
+  it('the retired-pattern guard catches the old model-selection example', () => {
+    expect('📋 Scribe ({model} · task-auto) — logging session — mechanical task → fast tier').toMatch(/\bScribe\b[^\n]*—\s*logging session/);
+  });
+
+  it('the spawn prompt deletes an inbox entry only after verifying its merge', () => {
+    for (const prompt of [inline, afterAgent]) {
+      const steps = prompt.split('\n');
+      const merge = steps.find((line) => line.includes('1. DECISION INBOX:')) ?? '';
+      const verify = steps.find((line) => line.includes('2. VERIFY')) ?? '';
+      expect(merge).not.toContain('squad_state_delete');
+      expect(merge).toContain("Don't delete inbox entries in this step");
+      expect(verify).toMatch(/Re-read `decisions\.md`\. Delete an inbox entry with `squad_state_delete` only after confirming/);
     }
   });
 
