@@ -172,6 +172,10 @@ function fencedBlocks(text: string): string[] {
   return [...text.matchAll(/^```[^\n]*\n([\s\S]*?)^```$/gm)].map(match => match[1]);
 }
 
+function hasWorkflowInstallSnippet(markdown: string): boolean {
+  return fencedBlocks(markdown).some(block => /\bgh\s+aw\s+add\b/.test(block.replace(/\\\n/g, '')));
+}
+
 function readRaw(rel: string): string {
   return readFileSync(resolve(ROOT, rel), 'utf-8');
 }
@@ -1344,7 +1348,15 @@ describe('gh-aw-enlistment skill', () => {
     it('routes README readers to the workflow guide for installation', () => {
       const readme = readLF('README.md');
       expect(readme).toContain(`(${GUIDE})`);
-      expect(fencedBlocks(readme).join('\n')).not.toMatch(/^\s*gh aw add\b/m);
+      expect(hasWorkflowInstallSnippet(readme)).toBe(false);
+    });
+
+    it.each([
+      'echo setup && gh aw add "github/squad/workflows@dev"',
+      'echo setup && gh \\\n  aw add "github/squad/workflows@dev"',
+    ])('detects an install snippet after a shell prefix (%j)', command => {
+      const mutatedReadme = [readLF('README.md'), '', '```bash', command, '```'].join('\n');
+      expect(hasWorkflowInstallSnippet(mutatedReadme)).toBe(true);
     });
 
     it('advertises only the canonical package identity on every public install surface', () => {
