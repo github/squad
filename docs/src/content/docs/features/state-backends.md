@@ -128,36 +128,51 @@ git notes --ref=squad show $(git rev-list --max-parents=0 HEAD)
 git notes --ref=squad show $(git rev-list --max-parents=0 HEAD) | python -m json.tool
 ```
 
-If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool. Squad then leaves it untouched instead of writing over it. How to repair it depends on the backend.
+If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool, or the root commit has no note while the ref holds others. Squad then leaves it untouched instead of writing over it. If the message says this is a shallow clone, run `git fetch --unshallow` first: the note is on the real root commit, which a shallow clone doesn't have. Otherwise, how to repair it depends on the backend. Either way, stop Squad sessions and anything that runs `squad sync` in that clone until you're done, and keep the backup outside `refs/notes/`, which `squad sync` fetches and pushes.
 
 With `git-notes`, the note is the only copy of the state, and `refs/notes/squad` is a commit history, so earlier versions are still there:
 
 ```bash
 ROOT=$(git rev-list --max-parents=0 HEAD)
 # Keep a copy of the current ref before changing anything
-git update-ref refs/notes/squad-backup refs/notes/squad
+git update-ref "refs/squad-backup/notes-squad-$(git rev-parse --short refs/notes/squad)" refs/notes/squad
 # Find the last good version: each commit of the notes ref holds the whole blob
 git log --oneline refs/notes/squad
-git show <commit>:$ROOT > good.json
-# Re-add it as a new note version (a fast-forward, nothing is rewritten)
-git notes --ref=squad add -f -F good.json $ROOT
+# Re-add it as a new note version (a fast-forward, nothing is rewritten), only if it was extracted
+git show <commit>:$ROOT > good.json && git notes --ref=squad add -f -F good.json $ROOT
 ```
 
-With `two-layer`, the `squad-state` branch holds the full state and the note is only its mirror. Writes keep reaching `squad-state` while the note is unreadable, so an older version of the note would be out of date: a key deleted in the meantime would reappear in the mirror, and a later create of that key would then fail on the stale entry. Rebuild the note from `squad-state` instead, one entry per file:
+With `two-layer`, the `squad-state` branch holds the full state and the note is only its mirror. Writes keep reaching `squad-state` while the note is unreadable, so an older version of the note would be out of date: a key deleted in the meantime would reappear in the mirror, and a later create of that key would then fail on the stale entry. Rebuild the note from one commit of `squad-state` instead, one entry per file. A key that the last readable note has and that `squad-state` never had, such as an entry left from the old `git-notes` backend, is kept and listed, so you can import it into `squad-state`. The note is replaced only if the script succeeded and `squad-state` didn't move meanwhile:
 
 ```bash
 ROOT=$(git rev-list --max-parents=0 HEAD)
-git update-ref refs/notes/squad-backup refs/notes/squad
+STATE=$(git rev-parse squad-state)
+git update-ref "refs/squad-backup/notes-squad-$(git rev-parse --short refs/notes/squad)" refs/notes/squad
 node -e '
 const { execFileSync } = require("node:child_process");
-const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 30 });
-const state = {};
-for (const file of git("ls-tree", "-r", "-z", "--name-only", "squad-state").split("\0").filter(Boolean)) {
-  state[file] = git("show", `squad-state:${file}`);
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] });
+const [root, stateCommit] = process.argv.slice(1);
+const state = Object.create(null);
+for (const file of git("ls-tree", "-r", "-z", "--name-only", stateCommit).split("\0").filter(Boolean)) {
+  state[file] = git("show", `${stateCommit}:${file}`);
+}
+for (const commit of git("rev-list", "refs/notes/squad").split("\n").filter(Boolean)) {
+  let note;
+  try { note = JSON.parse(git("show", `${commit}:${root}`)); } catch { continue; }
+  if (!note || typeof note !== "object" || Array.isArray(note)) continue;
+  for (const [key, value] of Object.entries(note)) {
+    if (key in state || typeof value !== "string") continue;
+    if (git("log", "-1", "--format=%H", stateCommit, "--", key).trim()) continue;
+    state[key] = value;
+    console.error(`kept ${key}: it is in the notes but was never on squad-state`);
+  }
+  break;
 }
 process.stdout.write(JSON.stringify(state));
-' > state.json
-git notes --ref=squad add -f -F state.json $ROOT
+' "$ROOT" "$STATE" > state.json &&
+  [ "$(git rev-parse squad-state)" = "$STATE" ] &&
+  git notes --ref=squad add -f -F state.json "$ROOT" ||
+  echo "Not repaired: run it again with Squad stopped"
 ```
 
 Either way, if the ref was pushed, push the repaired ref (`git push <remote> refs/notes/squad`) before the next `squad sync` or sync hook, which fetches the remote copy back over the local one. With `two-layer`, push `squad-state` first if it has commits the remote lacks, so the remote's mirror and branch agree. Don't delete the ref to get going again: code that uses `GitNotesBackend` directly has no other copy.

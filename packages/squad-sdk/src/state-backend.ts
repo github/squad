@@ -592,24 +592,37 @@ export class GitNotesBackend implements StateBackend {
   private loadBlobAt(refSha: string | null): Record<string, string> {
     if (!refSha) return {};
     const anchor = this.rootCommit();
-    const raw = gitExecMaybeMissing(['show', `${refSha}:${anchor}`], this.cwd, false);
-    if (raw === null) return {}; // the notes ref has no note on the anchor commit yet
-    // Anything else must be the JSON object this backend writes. Reading it as empty
-    // would make mutateBlob() save only the new key and drop every other entry (#1211).
     const location = `refs/notes/${this.ref} (commit ${refSha.slice(0, 12)}, note on root commit ${anchor.slice(0, 12)})`;
     // Recovery, not deletion: the notes ref is a commit history, so earlier versions survive, and
-    // squad sync force-fetches a pushed ref, so a repair must be pushed before the next sync.
-    // A mirror is rebuilt from its orphan branch instead: an older version would bring back keys
-    // the orphan branch deleted while the note was unreadable.
-    const backup = `back up the ref ("git update-ref refs/notes/${this.ref}-backup refs/notes/${this.ref}")`;
+    // squad sync force-fetches a pushed ref, so a repair must be pushed before the next sync. The
+    // backup goes outside refs/notes/, which sync fetches and pushes. A mirror is rebuilt from its
+    // orphan branch instead: an older version would bring back keys deleted while it was unreadable.
+    const backup = `stop Squad sessions and sync hooks in this clone, back up the ref outside refs/notes/ ` +
+      `("git update-ref refs/squad-backup/notes-${this.ref}-${refSha.slice(0, 12)} ${refSha}")`;
     const push = `If the ref was pushed, push the repaired ref before the next squad sync, which fetches the remote copy back. ` +
       `See "Inspecting State" in the state backends guide.`;
     const hint = this.mirrorOf
       ? `This ref only mirrors the '${this.mirrorOf}' branch, which still holds the full state. In ${this.cwd}, ${backup}, ` +
-        `then rebuild the note from '${this.mirrorOf}' (one entry per file) and add it on ${anchor} ` +
-        `("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). Don't restore an older version of the note. ${push}`
+        `then rebuild the note from one commit of '${this.mirrorOf}' (one entry per file, plus any key only the notes ` +
+        `ever had) and add it on ${anchor} ("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). Don't restore ` +
+        `an older version of the note. ${push}`
       : `In ${this.cwd}, ${backup}, find the last good version ("git log refs/notes/${this.ref}", then ` +
         `"git show <commit>:${anchor}"), and re-add it as a new note ("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). ${push}`;
+    const raw = gitExecMaybeMissing(['show', `${refSha}:${anchor}`], this.cwd, false);
+    if (raw === null) {
+      // No note on the anchor. That is empty state only if the notes tree is empty too: in a
+      // shallow clone the anchor is the shallow boundary, not the real root, and a missing blob
+      // also reads as absent. Reading those as empty would let the next write drop every entry.
+      const notes = gitExecMaybeMissing(['ls-tree', '--name-only', refSha], this.cwd);
+      if (!notes) return {};
+      const shallow = gitExecMaybeMissing(['rev-parse', '--is-shallow-repository'], this.cwd) === 'true';
+      throw shallow
+        ? new StateBackendCorruptionError(location, 'this is a shallow clone, so its root commit may not be the one the note is on',
+          `Fetch the full history first ("git fetch --unshallow" in ${this.cwd}).`)
+        : new StateBackendCorruptionError(location, 'the ref has notes, but none Squad can read on the root commit', hint);
+    }
+    // Anything else must be the JSON object this backend writes. Reading it as empty
+    // would make mutateBlob() save only the new key and drop every other entry (#1211).
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);

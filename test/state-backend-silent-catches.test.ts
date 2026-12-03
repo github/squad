@@ -4,10 +4,11 @@
  * write replace every entry).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   CircuitBreaker,
   GitNotesBackend,
@@ -151,25 +152,53 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     expect(mirrorWarning).not.toContain('hunter2-do');
   });
 
-  it('the documented recovery restores the last good version as a new note', () => {
+  /** A bash block from "Inspecting State → Git Notes" in the state backends guide: the first after `marker`. */
+  const guideBlock = (marker: string): string => {
+    const guide = readFileSync(resolve(__dirname, '../docs/src/content/docs/features/state-backends.md'), 'utf8').replace(/\r\n/g, '\n');
+    const start = guide.indexOf('```bash\n', guide.indexOf(marker)) + '```bash\n'.length;
+    expect(guide.indexOf(marker), marker).toBeGreaterThan(-1);
+    return guide.slice(start, guide.indexOf('\n```', start));
+  };
+  /** Run a guide block as written, with bash in the repo. */
+  const runGuide = (block: string, env: NodeJS.ProcessEnv = process.env) => {
+    const res = spawnSync('bash', ['-c', block], { cwd: repo, encoding: 'utf-8', env });
+    return { status: res.status, out: `${res.stdout}${res.stderr}` };
+  };
+  const backups = () => git('for-each-ref', '--format=%(refname)', 'refs/squad-backup/').split('\n').filter(Boolean);
+  const notesRefs = () => git('for-each-ref', '--format=%(refname)', 'refs/notes/').split('\n').filter(Boolean);
+
+  it('the documented git-notes recovery restores the last good version as a new note, with the backup outside refs/notes/', () => {
     const backend = new GitNotesBackend(repo);
     backend.write('decisions/a.md', 'A');
     backend.write('decisions/b.md', 'B');
     const good = noteRef();
     corrupt('{"decisions/a.md": "A"');
+    const corruptRef = noteRef();
     expect(() => backend.read('decisions/a.md')).toThrow(StateBackendCorruptionError);
 
-    // The steps from "Inspecting State → Git Notes" in the state backends guide.
-    git('update-ref', 'refs/notes/squad-backup', 'refs/notes/squad');
-    expect(git('log', '--format=%H', 'refs/notes/squad').split('\n')).toContain(good);
-    writeFileSync(join(repo, 'good.json'), git('show', `${good}:${root()}`));
-    git('notes', '--ref=squad', 'add', '-f', '-F', join(repo, 'good.json'), root());
+    const res = runGuide(guideBlock('With `git-notes`, the note is the only copy').replace('<commit>', good));
+    expect(res.status, res.out).toBe(0);
 
     expect(backend.read('decisions/a.md')).toBe('A');
     expect(backend.read('decisions/b.md')).toBe('B');
+    // The backup is outside refs/notes/, which squad sync fetches and pushes, and names its commit.
+    expect(backups()).toEqual([`refs/squad-backup/notes-squad-${git('rev-parse', '--short', corruptRef)}`]);
+    expect(notesRefs()).toEqual(['refs/notes/squad']);
     // A fast-forward: the corrupt version is still in the history, nothing was rewritten.
-    git('merge-base', '--is-ancestor', 'refs/notes/squad-backup', 'refs/notes/squad');
-  });
+    git('merge-base', '--is-ancestor', corruptRef, 'refs/notes/squad');
+  }, 60_000);
+
+  it('a failed git-notes recovery leaves the note as it is', () => {
+    const backend = new GitNotesBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    corrupt('not json');
+    const before = noteRef();
+    // The extraction fails (no such commit), so the note must not be replaced by an empty file.
+    const res = runGuide(guideBlock('With `git-notes`, the note is the only copy').replace('<commit>', '0000000'));
+    expect(res.status).not.toBe(0);
+    expect(noteRef()).toBe(before);
+    expect(git('notes', '--ref=squad', 'show', root())).toBe('not json');
+  }, 60_000);
 
   it('two-layer points at rebuilding the mirror from squad-state, not at an older version', () => {
     const backend = new TwoLayerBackend(repo);
@@ -177,37 +206,95 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     corrupt('not json');
     let message = '';
     try { backend.notes.read('a.md'); } catch (err) { message = String((err as Error).message); }
-    expect(message).toMatch(/only mirrors the 'squad-state' branch.*rebuild the note from 'squad-state'.*Don't restore an older version/s);
+    expect(message).toMatch(/only mirrors the 'squad-state' branch.*refs\/squad-backup\/notes-squad-.*rebuild the note from one commit of 'squad-state'.*Don't restore an older version/s);
     expect(message).not.toMatch(/find the last good version/);
   });
 
-  it('the documented two-layer recovery rebuilds the mirror from squad-state, so a key deleted meanwhile stays deleted', () => {
+  it('the documented two-layer recovery rebuilds the mirror from squad-state: deleted keys stay deleted, legacy and __proto__ keys survive', () => {
+    // An entry from the old git-notes backend, which never reached squad-state.
+    new GitNotesBackend(repo).write('legacy/notes-only.md', 'L');
     const backend = new TwoLayerBackend(repo);
     backend.write('decisions/a.md', 'A');
     backend.write('decisions/b.md', 'B');
+    backend.write('__proto__', 'P');
     corrupt('not json');
+    const corruptRef = noteRef();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     // While the mirror is unreadable, squad-state keeps changing: a.md is deleted and c.md added.
     expect(backend.delete('decisions/a.md')).toBe(true);
     backend.write('decisions/c.md', 'C');
 
-    // The steps from "Inspecting State → Git Notes" in the state backends guide, run as written.
-    const guide = readFileSync(resolve(__dirname, '../docs/src/content/docs/features/state-backends.md'), 'utf8').replace(/\r\n/g, '\n');
-    const script = guide.match(/node -e '\n([\s\S]*?)\n' > state\.json/)?.[1];
-    expect(script, 'rebuild script in the guide').toBeTruthy();
-    git('update-ref', 'refs/notes/squad-backup', 'refs/notes/squad');
-    const rebuilt = execFileSync(process.execPath, ['-e', script!], { cwd: repo, encoding: 'utf-8' });
-    writeFileSync(join(repo, 'state.json'), rebuilt);
-    git('notes', '--ref=squad', 'add', '-f', '-F', join(repo, 'state.json'), root());
+    const res = runGuide(guideBlock('Rebuild the note from one commit of `squad-state`'));
+    expect(res.status, res.out).toBe(0);
+    expect(res.out).not.toContain('Not repaired');
 
-    // The mirror now matches squad-state: a.md doesn't come back, b.md and c.md are there.
+    // The mirror now matches squad-state: a.md doesn't come back, though the last readable note had it.
     expect(backend.notes.read('decisions/a.md')).toBeUndefined();
     expect(backend.notes.read('decisions/b.md')).toBe('B');
     expect(backend.notes.read('decisions/c.md')).toBe('C');
+    // A root key named __proto__ is an ordinary entry.
+    expect(backend.notes.read('__proto__')).toBe('P');
+    // The key only the notes ever had is kept, and listed so it can be imported into squad-state.
+    expect(backend.notes.read('legacy/notes-only.md')).toBe('L');
+    expect(res.out).toContain('kept legacy/notes-only.md: it is in the notes but was never on squad-state');
+    expect(res.out).not.toContain('kept decisions/a.md');
     // So re-creating a.md succeeds in both layers, instead of failing on a stale mirror entry.
     expect(() => backend.createIfAbsent('decisions/a.md', 'A2')).not.toThrow();
     expect(backend.notes.read('decisions/a.md')).toBe('A2');
-    git('merge-base', '--is-ancestor', 'refs/notes/squad-backup', 'refs/notes/squad');
+    expect(backups()).toEqual([`refs/squad-backup/notes-squad-${git('rev-parse', '--short', corruptRef)}`]);
+    git('merge-base', '--is-ancestor', corruptRef, 'refs/notes/squad');
+  }, 120_000);
+
+  it('a failed two-layer rebuild leaves the note as it is', () => {
+    const backend = new TwoLayerBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    corrupt('not json');
+    const before = noteRef();
+    // A `node` that fails: the rebuild produces nothing, so the note must not be replaced.
+    const bin = join(repo, 'fake-bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    const res = runGuide(guideBlock('Rebuild the note from one commit of `squad-state`'), { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` });
+    expect(res.out).toContain('Not repaired');
+    expect(noteRef()).toBe(before);
+    expect(git('notes', '--ref=squad', 'show', root())).toBe('not json');
+  }, 60_000);
+
+  it('fails closed when the root commit has no note but the ref holds others', () => {
+    const backend = new GitNotesBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    writeFileSync(join(repo, 'second.md'), 'x\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'second');
+    // The state note now sits on another commit, as after a wrong anchor or a hand edit.
+    git('notes', '--ref=squad', 'add', '-f', '-m', '{"decisions/a.md": "A"}', 'HEAD');
+    git('notes', '--ref=squad', 'remove', root());
+    const before = noteRef();
+    expect(() => backend.read('decisions/a.md')).toThrow(/the ref has notes, but none Squad can read on the root commit/);
+    expect(() => backend.write('decisions/b.md', 'B')).toThrow(StateBackendCorruptionError);
+    expect(noteRef()).toBe(before);
+  });
+
+  it('fails closed in a shallow clone, whose root commit is not the one the note is on', () => {
+    new GitNotesBackend(repo).write('decisions/a.md', 'A');
+    writeFileSync(join(repo, 'second.md'), 'x\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'second');
+    const shallow = join(repo, '..', `${basename(repo)}-shallow`);
+    execFileSync('git', ['clone', '-q', '--depth', '1', pathToFileURL(repo).href, shallow], { stdio: 'pipe' });
+    try {
+      const inShallow = (...args: string[]) => execFileSync('git', args, { cwd: shallow, encoding: 'utf-8', stdio: 'pipe' }).trim();
+      inShallow('config', 'user.name', 'Test');
+      inShallow('config', 'user.email', 'test@example.com');
+      inShallow('fetch', '-q', 'origin', 'refs/notes/squad:refs/notes/squad');
+      const before = inShallow('rev-parse', 'refs/notes/squad');
+      const backend = new GitNotesBackend(shallow);
+      expect(() => backend.read('decisions/a.md')).toThrow(/shallow clone.*git fetch --unshallow/s);
+      expect(() => backend.write('decisions/b.md', 'B')).toThrow(StateBackendCorruptionError);
+      expect(inShallow('rev-parse', 'refs/notes/squad')).toBe(before);
+    } finally {
+      rmSync(shallow, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it('counts corruption as a successful git probe in the circuit breaker', () => {
