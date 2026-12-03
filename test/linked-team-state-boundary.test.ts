@@ -22,6 +22,10 @@ function initRepo(dir: string): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'README.md'), '# repo\n');
   git(dir, ['init']);
+  // The state backends run git themselves (commit-tree), so the identity must be in the repo's
+  // config, not only on this helper's command line: CI runners have no global identity.
+  git(dir, ['config', 'user.name', 'Test']);
+  git(dir, ['config', 'user.email', 'test@example.com']);
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-m', 'init']);
 }
