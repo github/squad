@@ -554,7 +554,16 @@ export class GitNotesBackend implements StateBackend {
   private readonly ref = 'squad';
   private readonly breaker = new CircuitBreaker();
   private _rootCommit: string | undefined;
-  constructor(repoRoot: string) { this.cwd = repoRoot; }
+  /** Set when this notes ref only mirrors an orphan branch (the two-layer backend). */
+  private readonly mirrorOf: string | undefined;
+  /**
+   * @param options.mirrorOf the orphan branch that holds the authoritative state when this
+   *   notes ref is only its mirror (two-layer). It changes the recovery advice for unreadable notes.
+   */
+  constructor(repoRoot: string, options: { mirrorOf?: string } = {}) {
+    this.cwd = repoRoot;
+    this.mirrorOf = options.mirrorOf;
+  }
 
   /** Returns the root commit SHA — a stable anchor that never moves. Cached after first call. */
   private rootCommit(): string {
@@ -590,10 +599,17 @@ export class GitNotesBackend implements StateBackend {
     const location = `refs/notes/${this.ref} (commit ${refSha.slice(0, 12)}, note on root commit ${anchor.slice(0, 12)})`;
     // Recovery, not deletion: the notes ref is a commit history, so earlier versions survive, and
     // squad sync force-fetches a pushed ref, so a repair must be pushed before the next sync.
-    const hint = `In ${this.cwd}, back up the ref ("git update-ref refs/notes/${this.ref}-backup refs/notes/${this.ref}"), ` +
-      `find the last good version ("git log refs/notes/${this.ref}", then "git show <commit>:${anchor}"), and re-add it as a new ` +
-      `note ("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). If the ref was pushed, push the repaired ref before the ` +
-      `next squad sync, which fetches the remote copy back. See "Inspecting State" in the state backends guide.`;
+    // A mirror is rebuilt from its orphan branch instead: an older version would bring back keys
+    // the orphan branch deleted while the note was unreadable.
+    const backup = `back up the ref ("git update-ref refs/notes/${this.ref}-backup refs/notes/${this.ref}")`;
+    const push = `If the ref was pushed, push the repaired ref before the next squad sync, which fetches the remote copy back. ` +
+      `See "Inspecting State" in the state backends guide.`;
+    const hint = this.mirrorOf
+      ? `This ref only mirrors the '${this.mirrorOf}' branch, which still holds the full state. In ${this.cwd}, ${backup}, ` +
+        `then rebuild the note from '${this.mirrorOf}' (one entry per file) and add it on ${anchor} ` +
+        `("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). Don't restore an older version of the note. ${push}`
+      : `In ${this.cwd}, ${backup}, find the last good version ("git log refs/notes/${this.ref}", then ` +
+        `"git show <commit>:${anchor}"), and re-add it as a new note ("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). ${push}`;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -604,10 +620,11 @@ export class GitNotesBackend implements StateBackend {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new StateBackendCorruptionError(location, 'the note is not a JSON object', hint);
     }
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value !== 'string') {
-        throw new StateBackendCorruptionError(location, `entry '${key}' is not a string`, hint);
-      }
+    // Counts only: an unreadable note's keys are stored text too, and the error reaches warnings.
+    const entries = Object.values(parsed);
+    const notStrings = entries.filter(value => typeof value !== 'string').length;
+    if (notStrings > 0) {
+      throw new StateBackendCorruptionError(location, `${notStrings} of ${entries.length} entries are not strings`, hint);
     }
     return parsed as Record<string, string>;
   }
@@ -1350,7 +1367,7 @@ export class TwoLayerBackend implements StateBackend {
 
   constructor(repoRoot: string) {
     this.repoRoot = repoRoot;
-    this.notes = new GitNotesBackend(repoRoot);
+    this.notes = new GitNotesBackend(repoRoot, { mirrorOf: 'squad-state' });
     this.orphan = new OrphanBranchBackend(repoRoot);
   }
 

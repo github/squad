@@ -138,6 +138,17 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     try { backend.read('a.md'); } catch (err) { message = String((err as Error).message); }
     expect(message).toMatch(/not valid JSON/);
     expect(message).not.toContain('hunter2-do');
+
+    // Valid JSON, but an object whose key is the stored text: the error counts entries, never names them.
+    corrupt(JSON.stringify({ [secret]: 1, 'a.md': 'A' }));
+    try { backend.read('a.md'); } catch (err) { message = String((err as Error).message); }
+    expect(message).toMatch(/1 of 2 entries are not strings/);
+    expect(message).not.toContain('hunter2-do');
+    warn.mockClear();
+    twoLayer.write('b.md', 'B');
+    const mirrorWarning = warn.mock.calls.map((c) => String(c[0])).join(' | ');
+    expect(mirrorWarning).toMatch(/notes write failed for b\.md: Unreadable Squad state/);
+    expect(mirrorWarning).not.toContain('hunter2-do');
   });
 
   it('the documented recovery restores the last good version as a new note', () => {
@@ -159,6 +170,45 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     // A fast-forward: the corrupt version is still in the history, nothing was rewritten.
     git('merge-base', '--is-ancestor', 'refs/notes/squad-backup', 'refs/notes/squad');
   });
+
+  it('two-layer points at rebuilding the mirror from squad-state, not at an older version', () => {
+    const backend = new TwoLayerBackend(repo);
+    backend.write('a.md', 'A');
+    corrupt('not json');
+    let message = '';
+    try { backend.notes.read('a.md'); } catch (err) { message = String((err as Error).message); }
+    expect(message).toMatch(/only mirrors the 'squad-state' branch.*rebuild the note from 'squad-state'.*Don't restore an older version/s);
+    expect(message).not.toMatch(/find the last good version/);
+  });
+
+  it('the documented two-layer recovery rebuilds the mirror from squad-state, so a key deleted meanwhile stays deleted', () => {
+    const backend = new TwoLayerBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    backend.write('decisions/b.md', 'B');
+    corrupt('not json');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // While the mirror is unreadable, squad-state keeps changing: a.md is deleted and c.md added.
+    expect(backend.delete('decisions/a.md')).toBe(true);
+    backend.write('decisions/c.md', 'C');
+
+    // The steps from "Inspecting State → Git Notes" in the state backends guide, run as written.
+    const guide = readFileSync(resolve(__dirname, '../docs/src/content/docs/features/state-backends.md'), 'utf8').replace(/\r\n/g, '\n');
+    const script = guide.match(/node -e '\n([\s\S]*?)\n' > state\.json/)?.[1];
+    expect(script, 'rebuild script in the guide').toBeTruthy();
+    git('update-ref', 'refs/notes/squad-backup', 'refs/notes/squad');
+    const rebuilt = execFileSync(process.execPath, ['-e', script!], { cwd: repo, encoding: 'utf-8' });
+    writeFileSync(join(repo, 'state.json'), rebuilt);
+    git('notes', '--ref=squad', 'add', '-f', '-F', join(repo, 'state.json'), root());
+
+    // The mirror now matches squad-state: a.md doesn't come back, b.md and c.md are there.
+    expect(backend.notes.read('decisions/a.md')).toBeUndefined();
+    expect(backend.notes.read('decisions/b.md')).toBe('B');
+    expect(backend.notes.read('decisions/c.md')).toBe('C');
+    // So re-creating a.md succeeds in both layers, instead of failing on a stale mirror entry.
+    expect(() => backend.createIfAbsent('decisions/a.md', 'A2')).not.toThrow();
+    expect(backend.notes.read('decisions/a.md')).toBe('A2');
+    git('merge-base', '--is-ancestor', 'refs/notes/squad-backup', 'refs/notes/squad');
+  }, 60_000);
 
   it('counts corruption as a successful git probe in the circuit breaker', () => {
     // Four git failures, then a read that detects corruption, then one more failure: the

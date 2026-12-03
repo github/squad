@@ -128,7 +128,9 @@ git notes --ref=squad show $(git rev-list --max-parents=0 HEAD)
 git notes --ref=squad show $(git rev-list --max-parents=0 HEAD) | python -m json.tool
 ```
 
-If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool. Squad then leaves it untouched instead of writing over it. `refs/notes/squad` is a commit history, so earlier versions are still there:
+If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool. Squad then leaves it untouched instead of writing over it. How to repair it depends on the backend.
+
+With `git-notes`, the note is the only copy of the state, and `refs/notes/squad` is a commit history, so earlier versions are still there:
 
 ```bash
 ROOT=$(git rev-list --max-parents=0 HEAD)
@@ -141,7 +143,24 @@ git show <commit>:$ROOT > good.json
 git notes --ref=squad add -f -F good.json $ROOT
 ```
 
-If the ref was pushed, push the repaired ref (`git push <remote> refs/notes/squad`) before the next `squad sync` or sync hook, which fetches the remote copy back over the local one. Don't delete the ref to get going again: code that uses `GitNotesBackend` directly has no other copy. With `two-layer`, the orphan branch still holds the full state; only the notes mirror is affected.
+With `two-layer`, the `squad-state` branch holds the full state and the note is only its mirror. Writes keep reaching `squad-state` while the note is unreadable, so an older version of the note would be out of date: a key deleted in the meantime would reappear in the mirror, and a later create of that key would then fail on the stale entry. Rebuild the note from `squad-state` instead, one entry per file:
+
+```bash
+ROOT=$(git rev-list --max-parents=0 HEAD)
+git update-ref refs/notes/squad-backup refs/notes/squad
+node -e '
+const { execFileSync } = require("node:child_process");
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 30 });
+const state = {};
+for (const file of git("ls-tree", "-r", "-z", "--name-only", "squad-state").split("\0").filter(Boolean)) {
+  state[file] = git("show", `squad-state:${file}`);
+}
+process.stdout.write(JSON.stringify(state));
+' > state.json
+git notes --ref=squad add -f -F state.json $ROOT
+```
+
+Either way, if the ref was pushed, push the repaired ref (`git push <remote> refs/notes/squad`) before the next `squad sync` or sync hook, which fetches the remote copy back over the local one. With `two-layer`, push `squad-state` first if it has commits the remote lacks, so the remote's mirror and branch agree. Don't delete the ref to get going again: code that uses `GitNotesBackend` directly has no other copy.
 ### Orphan Branch
 ```bash
 # List all state files
