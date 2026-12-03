@@ -862,8 +862,11 @@ globalThis.__squad2537Loaded = true;`;
       controller.abort();
     }
     await watchTask;
+    const loadedBeforeResolve = state.__squad2537Loaded;
+    delete state.__squad2537Started;
+    delete state.__squad2537Loaded;
 
-    expect(state.__squad2537Loaded).toBe(true);
+    expect(loadedBeforeResolve).toBe(true);
     const teamMd = readFileSync(join(squadDir, 'team.md'), 'utf-8');
     expect(teamMd).toContain('Abort Team Initial');
 
