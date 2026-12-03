@@ -206,7 +206,8 @@ for ($d = $dir; $d -and -not [string]::Equals($d.FullName.TrimEnd('\', '/'), $re
     throw "$($d.FullName) is a symlink or junction, so SrcDir may lead outside the repository. Stopping."
   }
 }
-$pngs = @(Get-ChildItem -LiteralPath $srcFull -Filter *.png -File)
+# Extension check: on Windows, -Filter *.png also matches longer extensions such as .pngx.
+$pngs = @(Get-ChildItem -LiteralPath $srcFull -Filter *.png -File -ErrorAction Stop | Where-Object { $_.Extension -eq '.png' })
 if ($pngs.Count -eq 0) { throw "No PNG files in $srcFull. Stopping." }
 $linked = @($pngs | Where-Object { $_.Attributes -band [System.IO.FileAttributes]::ReparsePoint })
 if ($linked.Count -gt 0) { throw "$($linked[0].FullName) is a symlink; only regular PNG files are published. Stopping." }
@@ -244,7 +245,7 @@ try {
 
   # Read the SHA from the exact ref line only: Invoke-Git output also carries git's warnings.
   $refPattern = '^[0-9a-f]{40,64}\trefs/heads/' + [regex]::Escape($Branch) + '$'
-  $refLine = @(Invoke-Git -C $wt ls-remote --heads origin "refs/heads/$Branch") -match $refPattern | Select-Object -First 1
+  $refLine = @(Invoke-Git -C $wt ls-remote --heads origin "refs/heads/$Branch") -cmatch $refPattern | Select-Object -First 1
   $remoteSha = if ($refLine) { ($refLine -split "`t")[0] } else { $null }
   if (-not $remoteSha) {
     Invoke-Git -c $noHooks -C $wt push --no-verify origin "HEAD:refs/heads/$Branch" | Out-Null
@@ -257,10 +258,12 @@ try {
   Invoke-GitQuiet -c $noHooks -C $repoRoot worktree remove --force $wt
   # Prune only when the dry run lists nothing but this run's own record: plain `git worktree prune`
   # also deletes the records (and staged changes) of the user's worktrees that were moved.
+  $savedLcAll = $env:LC_ALL
   try {
+    $env:LC_ALL = 'C'   # untranslated output, so this run's own record is recognized
     $others = @(Invoke-Git -c $noHooks -C $repoRoot worktree prune --dry-run --verbose |
       Where-Object { $_ -and -not ($wtId -and $_.Contains("worktrees/${wtId}:")) })
-  } catch { $others = @("$_") }
+  } catch { $others = @("$_") } finally { $env:LC_ALL = $savedLcAll }
   if ($others.Count -eq 0) {
     Invoke-GitQuiet -c $noHooks -C $repoRoot worktree prune
   } else {
