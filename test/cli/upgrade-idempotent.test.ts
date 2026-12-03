@@ -218,6 +218,27 @@ describe('squad upgrade: idempotent, backed up, dry-run writes nothing (#2297, #
     expect(readFileSync(edited, 'utf8')).not.toContain('My local rule.');
   });
 
+  it('does not install workflows that init skips, but still refreshes ones already present (#2527)', async () => {
+    const workflows = join(TEST_ROOT, '.github', 'workflows');
+    const optIn = ['squad-ci.yml', 'squad-docs.yml', 'squad-insider-release.yml', 'squad-label-enforce.yml', 'squad-preview.yml', 'squad-promote.yml', 'squad-release.yml'];
+    for (const file of optIn) expect(existsSync(join(workflows, file))).toBe(false);
+
+    await runUpgrade(TEST_ROOT);
+
+    for (const file of optIn) expect(existsSync(join(workflows, file))).toBe(false);
+    for (const file of ['squad-heartbeat.yml', 'squad-issue-assign.yml', 'squad-triage.yml', 'sync-squad-labels.yml']) {
+      expect(existsSync(join(workflows, file))).toBe(true);
+    }
+
+    // a user who opted in to one keeps receiving its updates
+    const promote = join(workflows, 'squad-promote.yml');
+    writeFileSync(promote, readFileSync(join(getTemplatesDir(), 'workflows', 'squad-promote.yml'), 'utf8').replace(/\n/, '\n# older template\n'));
+    await runUpgrade(TEST_ROOT);
+    expect(existsSync(promote)).toBe(true);
+    expect(readFileSync(promote, 'utf8')).not.toContain('# older template');
+    for (const file of optIn.filter(f => f !== 'squad-promote.yml')) expect(existsSync(join(workflows, file))).toBe(false);
+  });
+
   it('preserves a customized .NET squad-ci workflow and reports that exact action in dry-run', async () => {
     writeFileSync(join(TEST_ROOT, 'App.csproj'), '<Project />\n');
     const workflow = join(TEST_ROOT, '.github', 'workflows', 'squad-ci.yml');

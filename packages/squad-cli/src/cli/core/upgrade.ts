@@ -7,7 +7,7 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { FSStorageProvider, stripTeamCapabilitiesBlock, syncTeamCapabilities } from '@bradygaster/squad-sdk';
+import { FRAMEWORK_WORKFLOWS, FSStorageProvider, stripTeamCapabilitiesBlock, syncTeamCapabilities } from '@bradygaster/squad-sdk';
 import { clearResolveSquadCache, isRetiredProfileTeamRoot } from '@bradygaster/squad-sdk/resolution';
 import { squadRepoLauncherScript } from '@bradygaster/squad-sdk/client';
 import { detectPlatformFromUrl } from '@bradygaster/squad-sdk/platform';
@@ -598,7 +598,8 @@ function workflowContent(file: string, srcPath: string, projectType: string): st
 /**
  * Every squad-owned file an upgrade may write, in plan order:
  *  1. manifest entries with `overwriteOnUpgrade` (templates, skills, flat casting JSON),
- *  2. `.github/workflows/*.yml` (verbatim or project-type stub),
+ *  2. `.github/workflows/*.yml` (verbatim or project-type stub): the framework workflows `init`
+ *     installs, plus any other squad workflow that is already present,
  *  3. the full `.squad/templates/` mirror — including `skills/` and `workflows/`, which
  *     previous releases never refreshed (#2047).
  * `squad.agent.md` is excluded: it has its own stamp-aware writer.
@@ -624,9 +625,13 @@ export function collectSquadOwnedCandidates(
   if (storage.existsSync(workflowsSrc)) {
     for (const file of storage.listSync(workflowsSrc).filter(f => f.endsWith('.yml')).sort()) {
       const srcPath = path.join(workflowsSrc, file);
+      const absPath = path.join(dest, '.github', 'workflows', file);
+      // Same set `init` installs. Squad's own CI/release workflows are opt-in: refresh one only
+      // if the user already has it, never create it.
+      if (!FRAMEWORK_WORKFLOWS.includes(file) && !storage.existsSync(absPath)) continue;
       candidates.push({
         src: srcPath,
-        absPath: path.join(dest, '.github', 'workflows', file),
+        absPath,
         content: workflowContent(file, srcPath, projectType),
       });
     }
