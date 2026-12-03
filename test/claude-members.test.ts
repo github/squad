@@ -105,8 +105,8 @@ describe('renderClaudeMember: charter → Claude subagent frontmatter', () => {
   // the live history is on the squad-state branch, which squad_state_read serves.
   it('reads history through squad_state_read when the member can call it, with the file only as a fallback', () => {
     const md = renderClaudeMember('dallas', charter(), [], '.squad', NOTE);
-    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`)');
-    expect(md).toContain('read `.squad/agents/dallas/history.md` only if that tool is unavailable');
+    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`, and `teamRoot` set to the TEAM ROOT if the spawn prompt gives one)');
+    expect(md).toContain('Read `.squad/agents/dallas/history.md` instead only if that tool is unavailable or says it serves another team');
     expect(md).not.toContain('and your history at `.squad/agents/dallas/history.md`');
     expect(md).toContain('read your charter at `.squad/agents/dallas/charter.md`');
   });
@@ -114,7 +114,7 @@ describe('renderClaudeMember: charter → Claude subagent frontmatter', () => {
   it('does the same when the authored Tools list includes squad_state_read', () => {
     const ext = '## x-squad-host-claude\n- **Tools:** Read, Grep, mcp__squad_state__squad_state_read';
     const md = renderClaudeMember('dallas', charter({ extension: ext }), [], '.squad', NOTE);
-    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`)');
+    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`, and `teamRoot`');
   });
 
   it('keeps the file path when the authored Tools list cannot read state', () => {

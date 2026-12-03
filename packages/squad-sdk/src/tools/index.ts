@@ -10,7 +10,9 @@
  *   - squad_skill:  Read/write agent skills
  */
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { SquadTool, SquadToolResult } from '../adapter/types.js';
@@ -35,6 +37,51 @@ function resolvedTeamDirectory(squadRoot: string): string {
   return basename === '.squad' || basename === '.ai-team'
     ? path.dirname(resolved)
     : resolved;
+}
+
+/** Backends whose state lives in git refs, which every worktree of a repository shares. */
+const GIT_REF_STATE_BACKENDS = new Set(['git-notes', 'orphan', 'two-layer']);
+
+function realDirectory(dir: string): string | undefined {
+  try {
+    return fs.realpathSync.native(path.resolve(dir));
+  } catch {
+    return undefined;
+  }
+}
+
+function sameDirectory(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function gitCommonDirectory(dir: string): string | undefined {
+  try {
+    const out = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+      cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000,
+    }).trim();
+    return out ? realDirectory(out) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether `teamRoot` (a TEAM ROOT from a spawn prompt) names the team whose state this server
+ * reads (#2577 review): the same team directory or, on a git backend, another worktree of the same
+ * repository, since worktrees share the state refs. Undefined when it does; otherwise the reason.
+ */
+function teamRootMismatch(squadRoot: string, backendName: string, teamRoot: string): string | undefined {
+  const served = resolvedTeamDirectory(squadRoot);
+  const servedReal = realDirectory(served) ?? served;
+  const requested = realDirectory(teamRoot);
+  if (!requested) return `the TEAM ROOT ${teamRoot} doesn't exist here`;
+  if (sameDirectory(servedReal, requested)) return undefined;
+  if (GIT_REF_STATE_BACKENDS.has(backendName)) {
+    const servedRepo = gitCommonDirectory(servedReal);
+    const requestedRepo = gitCommonDirectory(requested);
+    if (servedRepo && requestedRepo && sameDirectory(servedRepo, requestedRepo)) return undefined;
+  }
+  return `this squad_state server serves the team at ${served}, not the TEAM ROOT ${teamRoot}`;
 }
 
 // --- Argument Sanitization ---
@@ -106,6 +153,8 @@ export interface MemoryEntry {
 
 export interface StateReadRequest {
   key: string;
+  /** The TEAM ROOT from the spawn prompt: the read fails rather than return another team's state. */
+  teamRoot?: string;
 }
 
 export interface StateWriteRequest {
@@ -792,12 +841,22 @@ export class ToolRegistry {
         type: 'object',
         properties: {
           key: { type: 'string', description: 'State key relative to .squad/, for example decisions.md or agents/data/history.md' },
+          teamRoot: { type: 'string', description: 'The TEAM ROOT from your spawn prompt, if it gave one. The read then fails, instead of returning the state of another team, when this server serves a different team.' },
         },
         required: ['key'],
       },
       handler: async (args) => {
         try {
           const key = normalizeStateToolKey(args.key);
+          const teamRoot = typeof args.teamRoot === 'string' ? args.teamRoot.trim() : '';
+          const mismatch = teamRoot ? teamRootMismatch(this.squadRoot, this.backendName, teamRoot) : undefined;
+          if (mismatch) {
+            return {
+              textResultForLlm: `Not read: ${mismatch}. Read ${key} under that TEAM ROOT's .squad/ folder instead.`,
+              resultType: 'failure',
+              error: 'TEAM ROOT is not the team this server serves',
+            };
+          }
           const content = this.storage.readSync(path.join(this.squadRoot, key));
           if (content === undefined) {
             return {

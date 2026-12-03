@@ -189,10 +189,13 @@ export function renderClaudeMember(
     : canReadState
       // History is runtime state: on orphan/two-layer it lives on the squad-state branch, and the
       // working-tree file is an ignored, stale seed (or absent). squad_state_read serves the
-      // configured backend, and reads this same file on the local backend (#2577).
+      // configured backend, and reads this same file on the local backend (#2577). The server is bound
+      // to the root it started in, so passing the spawn prompt's TEAM ROOT makes it refuse a read that
+      // would return another checkout's history.
       ? `Before you start, read your charter at \`${charterPath}\`, and read your history with \`squad_state_read\` ` +
-        `(key \`agents/${id}/history.md\`), which serves the team's state backend; read \`${historyPath}\` only if ` +
-        `that tool is unavailable. If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `
+        `(key \`agents/${id}/history.md\`, and \`teamRoot\` set to the TEAM ROOT if the spawn prompt gives one), ` +
+        `which serves the team's state backend. Read \`${historyPath}\` instead only if that tool is unavailable or ` +
+        `says it serves another team. If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `
       : `Before you start, read your charter at \`${charterPath}\` and your history at \`${historyPath}\`. ` +
         `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `;
   const linkedCharter = linked ? `\n## Your charter (linked team repository)\n\n${charter.replace(/\r\n?/g, '\n').trim()}\n` : '';
