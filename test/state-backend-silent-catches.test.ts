@@ -9,10 +9,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  CircuitBreaker,
   GitNotesBackend,
   StateBackendCorruptionError,
   TwoLayerBackend,
 } from '../packages/squad-sdk/src/state-backend.js';
+import * as sdk from '../packages/squad-sdk/src/index.js';
 
 const SOURCE = resolve(__dirname, '../packages/squad-sdk/src/state-backend.ts');
 
@@ -103,13 +105,75 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     expect(git('notes', '--ref=squad', 'show', root())).toBe(body);
   });
 
-  it('names the ref and how to inspect it', () => {
+  it('names the ref and how to recover it from the notes history', () => {
     const backend = new GitNotesBackend(repo);
     backend.write('a.md', 'A');
     corrupt('not json');
     expect(() => backend.write('b.md', 'B')).toThrow(
-      new RegExp(`refs/notes/squad .*not valid JSON.*will not read or overwrite it.*git notes --ref=squad show ${root()}`, 's'),
+      new RegExp(`refs/notes/squad .*not valid JSON.*will not read or overwrite it.*git log refs/notes/squad.*git notes --ref=squad add -f -F <file> ${root()}.*push the repaired ref`, 's'),
     );
+  });
+
+  it('never echoes the note content in the error or the warnings', () => {
+    // Not JSON, and starting with the secret: V8's parse error quotes the start of the input
+    // ('Unexpected token 'h', "hunter2-do"... is not valid JSON').
+    const secret = 'hunter2-do-not-leak SECRET_TOKEN';
+    const head = git('rev-parse', 'HEAD');
+
+    // Two-layer warnings first: refs/notes/squad/* can't be created once refs/notes/squad exists.
+    const twoLayer = new TwoLayerBackend(repo);
+    git('notes', '--ref=squad/test', 'add', '-f', '-m', secret, head);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    twoLayer.readNote('squad/test', head);
+    twoLayer.promoteNotes('squad/test');
+    const warned = warn.mock.calls.map((c) => String(c[0])).join(' | ');
+    expect(warned).toMatch(/not valid JSON/);
+    expect(warned).not.toContain('hunter2-do');
+    git('update-ref', '-d', 'refs/notes/squad/test');
+
+    const backend = new GitNotesBackend(repo);
+    backend.write('a.md', 'A');
+    corrupt(secret);
+    let message = '';
+    try { backend.read('a.md'); } catch (err) { message = String((err as Error).message); }
+    expect(message).toMatch(/not valid JSON/);
+    expect(message).not.toContain('hunter2-do');
+  });
+
+  it('the documented recovery restores the last good version as a new note', () => {
+    const backend = new GitNotesBackend(repo);
+    backend.write('decisions/a.md', 'A');
+    backend.write('decisions/b.md', 'B');
+    const good = noteRef();
+    corrupt('{"decisions/a.md": "A"');
+    expect(() => backend.read('decisions/a.md')).toThrow(StateBackendCorruptionError);
+
+    // The steps from "Inspecting State → Git Notes" in the state backends guide.
+    git('update-ref', 'refs/notes/squad-backup', 'refs/notes/squad');
+    expect(git('log', '--format=%H', 'refs/notes/squad').split('\n')).toContain(good);
+    writeFileSync(join(repo, 'good.json'), git('show', `${good}:${root()}`));
+    git('notes', '--ref=squad', 'add', '-f', '-F', join(repo, 'good.json'), root());
+
+    expect(backend.read('decisions/a.md')).toBe('A');
+    expect(backend.read('decisions/b.md')).toBe('B');
+    // A fast-forward: the corrupt version is still in the history, nothing was rewritten.
+    git('merge-base', '--is-ancestor', 'refs/notes/squad-backup', 'refs/notes/squad');
+  });
+
+  it('counts corruption as a successful git probe in the circuit breaker', () => {
+    // Four git failures, then a read that detects corruption, then one more failure: the
+    // failures are not consecutive, so the circuit must stay closed.
+    const breaker = new CircuitBreaker(5, 60_000);
+    const gitFailure = () => { throw new Error('git failed'); };
+    const corruption = () => { throw new StateBackendCorruptionError('refs/notes/squad', 'the note is not valid JSON', ''); };
+    for (let i = 0; i < 4; i++) expect(() => breaker.execute(gitFailure, 'op')).toThrow('git failed');
+    expect(() => breaker.execute(corruption, 'op')).toThrow(StateBackendCorruptionError);
+    expect(() => breaker.execute(gitFailure, 'op')).toThrow('git failed');
+    expect(breaker.execute(() => 'ok', 'op')).toBe('ok');
+  });
+
+  it('is exported from the package index', () => {
+    expect(sdk.StateBackendCorruptionError).toBe(StateBackendCorruptionError);
   });
 
   it('keeps reporting the corruption instead of opening the circuit breaker', () => {

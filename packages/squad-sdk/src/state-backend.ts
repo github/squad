@@ -204,9 +204,11 @@ export class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (err) {
-      // Unreadable stored state fails the same way on every call; counting it would
-      // open the circuit and replace the actionable message with a generic one.
-      if (!(err instanceof StateBackendCorruptionError)) this.onFailure();
+      // Unreadable stored state means git itself answered: count it as a successful probe
+      // (reset the failure count, close a half-open circuit), so a corruption error never
+      // helps open the circuit and is never replaced by the generic "OPEN" message.
+      if (err instanceof StateBackendCorruptionError) this.onSuccess();
+      else this.onFailure();
       throw err;
     }
   }
@@ -586,13 +588,18 @@ export class GitNotesBackend implements StateBackend {
     // Anything else must be the JSON object this backend writes. Reading it as empty
     // would make mutateBlob() save only the new key and drop every other entry (#1211).
     const location = `refs/notes/${this.ref} (commit ${refSha.slice(0, 12)}, note on root commit ${anchor.slice(0, 12)})`;
-    const hint = `Inspect it with "git notes --ref=${this.ref} show ${anchor}" in ${this.cwd}, then repair the note or remove refs/notes/${this.ref}.`;
+    // Recovery, not deletion: the notes ref is a commit history, so earlier versions survive, and
+    // squad sync force-fetches a pushed ref, so a repair must be pushed before the next sync.
+    const hint = `In ${this.cwd}, back up the ref ("git update-ref refs/notes/${this.ref}-backup refs/notes/${this.ref}"), ` +
+      `find the last good version ("git log refs/notes/${this.ref}", then "git show <commit>:${anchor}"), and re-add it as a new ` +
+      `note ("git notes --ref=${this.ref} add -f -F <file> ${anchor}"). If the ref was pushed, push the repaired ref before the ` +
+      `next squad sync, which fetches the remote copy back. See "Inspecting State" in the state backends guide.`;
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new StateBackendCorruptionError(location, `the note is not valid JSON (${msg})`, hint);
+    } catch {
+      // A fixed reason: JSON.parse messages quote part of the input, which would leak stored state.
+      throw new StateBackendCorruptionError(location, 'the note is not valid JSON', hint);
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new StateBackendCorruptionError(location, 'the note is not a JSON object', hint);
@@ -1434,10 +1441,10 @@ export class TwoLayerBackend implements StateBackend {
     if (raw === null) return null;
     try {
       return JSON.parse(raw);
-    } catch (err: unknown) {
-      // Documented contract: an unparseable note reads as absent. Say so instead of hiding it.
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[two-layer] readNote: the note on ${commitSha} in refs/notes/${ref} is not valid JSON; treating it as absent (${msg})`);
+    } catch {
+      // Documented contract: an unparseable note reads as absent. Say so instead of hiding it,
+      // without the parser message, which quotes part of the note.
+      console.warn(`[two-layer] readNote: the note on ${commitSha} in refs/notes/${ref} is not valid JSON; treating it as absent`);
       return null;
     }
   }
@@ -1490,10 +1497,10 @@ export class TwoLayerBackend implements StateBackend {
       let payload: unknown;
       try {
         payload = JSON.parse(raw);
-      } catch (err: unknown) {
-        // Documented contract: unparseable notes are skipped. Say which one, and leave it in place.
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[two-layer] promoteNotes: skipping the note on ${commitSha} in refs/notes/${ref}: not valid JSON (${msg})`);
+      } catch {
+        // Documented contract: unparseable notes are skipped. Say which one, leave it in place,
+        // and leave out the parser message, which quotes part of the note.
+        console.warn(`[two-layer] promoteNotes: skipping the note on ${commitSha} in refs/notes/${ref}: not valid JSON`);
         result.skipped++;
         continue;
       }

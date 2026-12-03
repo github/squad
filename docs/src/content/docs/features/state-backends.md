@@ -128,7 +128,20 @@ git notes --ref=squad show $(git rev-list --max-parents=0 HEAD)
 git notes --ref=squad show $(git rev-list --max-parents=0 HEAD) | python -m json.tool
 ```
 
-If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool. Squad then leaves it untouched instead of writing over it. Repair the JSON, or remove the ref with `git update-ref -d refs/notes/squad`. With `two-layer`, the orphan branch still holds the full state, and later writes start a new notes blob.
+If Squad reports `Unreadable Squad state at refs/notes/squad …`, that blob isn't a JSON object of strings, for example after a hand edit or a foreign tool. Squad then leaves it untouched instead of writing over it. `refs/notes/squad` is a commit history, so earlier versions are still there:
+
+```bash
+ROOT=$(git rev-list --max-parents=0 HEAD)
+# Keep a copy of the current ref before changing anything
+git update-ref refs/notes/squad-backup refs/notes/squad
+# Find the last good version: each commit of the notes ref holds the whole blob
+git log --oneline refs/notes/squad
+git show <commit>:$ROOT > good.json
+# Re-add it as a new note version (a fast-forward, nothing is rewritten)
+git notes --ref=squad add -f -F good.json $ROOT
+```
+
+If the ref was pushed, push the repaired ref (`git push <remote> refs/notes/squad`) before the next `squad sync` or sync hook, which fetches the remote copy back over the local one. Don't delete the ref to get going again: code that uses `GitNotesBackend` directly has no other copy. With `two-layer`, the orphan branch still holds the full state; only the notes mirror is affected.
 ### Orphan Branch
 ```bash
 # List all state files
