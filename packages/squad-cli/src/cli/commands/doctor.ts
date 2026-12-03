@@ -876,9 +876,6 @@ export function checkGitSyncHooks(cwd: string, squadDir: string): DoctorCheck | 
 
 // ── working-tree EOL check ───────────────────────────────────────────
 
-/** Repair command surfaced to the developer when the check fails. */
-const CRLF_FIX_COMMAND = 'npm run fix:crlf';
-
 /**
  * Parse one `git ls-files --eol -z` record.
  *
@@ -953,11 +950,10 @@ export function checkWorktreeEol(cwd: string): DoctorCheck | undefined {
       status: 'fail',
       message:
         `${stale.length} of ${pinned} LF-pinned file(s) still have CRLF on disk (${sample}${more}). ` +
-        `A .gitattributes eol=lf rule does not rewrite files that were already checked out, so pulling the ` +
-        `fix does not repair an existing checkout. A CRLF shebang makes a vitest suite silently load zero ` +
-        `tests. Run '${CRLF_FIX_COMMAND}' to repair, then re-run 'squad doctor' to confirm. To inspect ` +
-        `the raw state: 'git ls-files --eol' — every entry whose attr includes eol=lf should read w/lf ` +
-        `(the pin is not limited to *.mjs, and neither is this check).`,
+        `Run 'git ls-files --eol' and look for eol=lf in the attr/ field and w/crlf or w/mixed. ` +
+        `For each affected file, open the working copy in your editor, change its ` +
+        `line endings to LF, and save without staging it. Keep your existing edits. ` +
+        `Re-run this doctor check to verify the line endings on disk.`,
     };
   }
 

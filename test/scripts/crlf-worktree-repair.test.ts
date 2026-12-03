@@ -10,8 +10,8 @@
  * that silently no-ops cannot pass.
  */
 
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -21,6 +21,7 @@ import { listContentModified, listWorktreeCrlf } from '../../scripts/check-sheba
 import { repair } from '../../scripts/fix-crlf-worktree.mjs';
 
 const SHEBANG_SCRIPT = '#!/usr/bin/env node\nconsole.log("hi");\n';
+const CLI_ENTRY = join(process.cwd(), 'packages/squad-cli/dist/cli-entry.js');
 
 const created: string[] = [];
 
@@ -103,13 +104,63 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     const result = checkWorktreeEol(dir);
     expect(result?.status).toBe('fail');
     expect(result?.message).toContain('tool.mjs');
-    expect(result?.message).toContain('npm run fix:crlf');
+    expect(result?.message).toContain("'git ls-files --eol'");
+    expect(result?.message).not.toContain('npm run fix:crlf');
     // The suggested verification must cover the same scope the check does.
     // An `*.mjs`-scoped hint can report all-clear while a pinned file
     // elsewhere is still CRLF — a verification that cannot observe the
     // failure it exists to catch, which is this PR's own bug class.
     expect(result?.message).not.toContain('--eol "*.mjs"');
   });
+
+  it.each(['npm-global', 'standalone'])('gives read-only recovery guidance for %s users', install => {
+    const dir = makeRepo();
+    mkdirSync(join(dir, '.squad'));
+    const file = join(dir, 'tool.mjs');
+    const staged = SHEBANG_SCRIPT + 'console.log("staged");\n';
+    writeFileSync(file, staged);
+    execFileSync('git', ['add', '--', 'tool.mjs'], { cwd: dir });
+    const working = staged + 'console.log("unstaged");\r\n';
+    writeFileSync(file, working);
+    const indexContents = () => execFileSync('git', ['show', ':tool.mjs'], { cwd: dir, encoding: 'utf8' });
+    expect(eolOf(dir, 'tool.mjs')).toContain('w/mixed');
+    expect(indexContents()).toBe(staged);
+
+    const env = { ...process.env };
+    delete env['SQUAD_STANDALONE_HOME'];
+    if (install === 'standalone') {
+      const bundleDir = join(dir, 'standalone bundle');
+      mkdirSync(bundleDir);
+      env['SQUAD_STANDALONE_HOME'] = bundleDir;
+    }
+    const result = spawnSync(process.execPath, [CLI_ENTRY, 'doctor'], {
+      cwd: dir,
+      env,
+      encoding: 'utf8',
+      timeout: 30_000,
+      windowsHide: true,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr || result.stdout).toBe(1);
+    const diagnostic = result.stdout.split('\n').find(line => line.includes('working tree line endings'));
+    expect(diagnostic, result.stderr || result.stdout).toBeDefined();
+    expect(diagnostic).toContain('tool.mjs');
+    expect(diagnostic).toContain("'git ls-files --eol'");
+    expect(diagnostic).toContain('w/crlf or w/mixed');
+    expect(diagnostic).toContain('line endings to LF, and save without staging it');
+    expect(diagnostic).toContain('verify the line endings on disk');
+    expect(diagnostic).not.toMatch(/npm run fix:crlf|git checkout|git add/);
+    expect(indexContents()).toBe(staged);
+    expect(readFileSync(file, 'utf8')).toBe(working);
+
+    // Apply the editor step to the current working copy.
+    const converted = working.replace(/\r\n/g, '\n');
+    writeFileSync(file, converted);
+    expect(eolOf(dir, 'tool.mjs')).toContain('w/lf');
+    expect(checkWorktreeEol(dir)?.status).toBe('pass');
+    expect(indexContents()).toBe(staged);
+    expect(readFileSync(file, 'utf8')).toBe(staged + 'console.log("unstaged");\n');
+  }, 35_000);
 
   it('names a CRLF path containing spaces', () => {
     // Same delimiter-sensitive record parsing as listWorktreeCrlf, but a
