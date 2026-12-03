@@ -84,4 +84,36 @@ describe('squad hook claude in a linked project on a git state backend (#2320)',
     expect(printed).toMatch(/dallas is locked out of issue-42/);
     expect(printed).toContain('src/auth/login.ts');
   });
+
+  it.each(['orphan', 'two-layer'])("doesn't fetch the team's state, so an unreachable remote can't drop the warning (%s)", async (stateBackend) => {
+    const team = join(root, 'team');
+    const teamSquad = join(team, '.squad');
+    mkdirSync(teamSquad, { recursive: true });
+    writeFileSync(join(teamSquad, 'team.md'), '# Team\n');
+    writeFileSync(join(teamSquad, 'config.json'), '{ "claudeHooks": "advisory" }\n');
+    writeLockouts(teamSquad, rejectRevision(emptyLockoutStore(), {
+      subject: 'issue-42', author: 'dallas', reviewer: 'ripley', reason: 'missing tests',
+      paths: ['src/auth/**'], roster: ['dallas', 'lambert', 'ripley'], at: '2026-11-10T12:00:00.000Z',
+    }));
+    initRepo(team);
+    // A fresh clone's situation: no local state yet, and a remote that can't be reached.
+    git(team, ['remote', 'add', 'origin', join(root, 'unreachable.git')]);
+
+    const project = join(root, 'project');
+    mkdirSync(join(project, '.squad'), { recursive: true });
+    writeFileSync(join(project, '.squad', 'config.json'), JSON.stringify({ version: 1, teamRoot: '../team', stateBackend }));
+    initRepo(project);
+    vi.stubEnv('CLAUDE_PROJECT_DIR', project);
+
+    const printed = await runHook('PreToolUse', {
+      hook_event_name: 'PreToolUse',
+      agent_type: 'dallas',
+      tool_name: 'Edit',
+      tool_input: { file_path: join(project, 'src', 'auth', 'login.ts') },
+      cwd: project,
+    });
+
+    expect(printed).toMatch(/dallas is locked out of issue-42/);
+    expect(git(team, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state', 'refs/notes'])).toBe('');
+  });
 });

@@ -186,4 +186,44 @@ describe('squad sync in a linked project on a git backend (#2320)', () => {
     }
     expect(lines.join('\n')).toMatch(/notes push rejected \(non-fast-forward\)/);
   });
+
+  it('--remote picks where to pull from, even when the remote resolution would use is unreachable', { timeout: 60_000 }, async () => {
+    const remote = bareTeam();
+    cloneTeam(remote, 'team-a');
+    const projectA = linkProject('project-a', 'team-a', 'orphan');
+    write(projectA, 'decisions/inbox/first.md', '# First\n');
+    await runSync({ direction: 'push', cwd: projectA, quiet: true });
+
+    // A fresh --single-branch clone: no state yet, origin unreachable, the same remote as `backup`.
+    const teamB = path.join(root, 'team-b');
+    git(root, ['clone', '-q', '--single-branch', '--branch', 'main', remote, teamB]);
+    identify(teamB);
+    git(teamB, ['remote', 'set-url', 'origin', path.join(root, 'unreachable.git')]);
+    git(teamB, ['remote', 'add', 'backup', remote]);
+    const projectB = linkProject('project-b', 'team-b', 'orphan');
+
+    clearResolveSquadCache();
+    await runSync({ direction: 'pull', remote: 'backup', cwd: projectB, quiet: true });
+    expect(git(teamB, ['rev-parse', 'squad-state'])).toBe(git(remote, ['rev-parse', 'squad-state']));
+  });
+
+  it('syncs the team repo for a linked squad in a monorepo subfolder', { timeout: 60_000 }, async () => {
+    const remote = bareTeam();
+    const team = cloneTeam(remote, 'team');
+    // The project's squad lives in packages/app, not at the repository root.
+    const mono = path.join(root, 'mono');
+    const app = path.join(mono, 'packages', 'app');
+    fs.mkdirSync(path.join(app, '.squad'), { recursive: true });
+    fs.writeFileSync(path.join(app, '.squad', 'config.json'),
+      JSON.stringify({ version: 1, teamRoot: path.relative(app, team).replace(/\\/g, '/'), stateBackend: 'orphan' }));
+    git(root, ['init', '-q', '-b', 'main', mono]);
+    identify(mono);
+    git(mono, ['add', '-A']);
+    git(mono, ['commit', '-q', '-m', 'init']);
+
+    write(app, 'decisions/inbox/sub.md', '# Sub\n');
+    await runSync({ direction: 'push', cwd: app, quiet: true });
+    expect(git(remote, ['show', 'squad-state:decisions/inbox/sub.md'])).toBe('# Sub');
+    expect(git(mono, ['for-each-ref', '--format=%(refname)', 'refs/heads/squad-state'])).toBe('');
+  });
 });

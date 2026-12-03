@@ -3,11 +3,12 @@
  * into it (#2320). The team repo's git top level must be the team repo itself, compared
  * canonically; containing the team dir is not enough.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { clearResolveSquadCache, resolveSquadState } from '../packages/squad-sdk/src/resolution.js';
 
 // Outside this checkout: anywhere under it, `git rev-parse` would find the Squad repo itself.
@@ -69,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   clearResolveSquadCache();
   rmSync(root, { recursive: true, force: true });
 });
@@ -380,5 +382,151 @@ describe('linked team on a git state backend: repository boundary (#2320)', () =
     expect(() => ctx.storage.deleteDirSync(ctx.paths.teamSquadDir)).toThrow(rootError);
     expect(() => ctx.storage.writeSync(ctx.paths.teamSquadDir, 'x')).toThrow(rootError);
     expect(dirname(ctx.paths.teamSquadDir)).toBe(team);
+  });
+});
+
+describe('adopting published state safely (#2351 review)', () => {
+  /** A bare team remote. With `two-layer`, the seed's write also publishes the notes ref. */
+  function publish(stateBackend: 'orphan' | 'two-layer', extraCommit = false): string {
+    const remote = join(root, 'team.git');
+    git(root, ['init', '-q', '--bare', '-b', 'main', remote]);
+    const seed = join(root, 'seed');
+    makeTeam(seed);
+    initRepo(seed);
+    if (extraCommit) {
+      writeFileSync(join(seed, 'NOTES.md'), 'second commit\n');
+      git(seed, ['add', '-A']);
+      git(seed, ['commit', '-m', 'second']);
+    }
+    const seedProject = join(root, 'seed-project');
+    mkdirSync(join(seedProject, '.squad'), { recursive: true });
+    writeFileSync(join(seedProject, '.squad', 'config.json'), JSON.stringify({ version: 1, teamRoot: '../seed', stateBackend }));
+    resolveSquadState(seedProject)!.backend.write('decisions/inbox/published.md', '# Published\n');
+    clearResolveSquadCache();
+    const refs = ['HEAD:refs/heads/main', 'refs/heads/squad-state:refs/heads/squad-state'];
+    if (stateBackend === 'two-layer') refs.push('refs/notes/squad:refs/notes/squad');
+    git(seed, ['push', '-q', remote, ...refs]);
+    return remote;
+  }
+
+  const clone = (remote: string, extra: string[] = []): string => {
+    const team = join(root, 'team');
+    git(root, ['clone', '-q', ...extra, remote, team]);
+    git(team, ['config', 'user.name', 'Test']);
+    git(team, ['config', 'user.email', 'test']);
+    return team;
+  };
+  const refs = (repo: string, prefix: string) => git(repo, ['for-each-ref', '--format=%(refname)', prefix]);
+
+  it('refuses a teamRoot that is a git directory planted in a folder, before running any of its commands', () => {
+    // A folder with HEAD, objects/, refs/ and a config whose core.worktree makes git treat it as a
+    // repository, and whose remote runs a command on fetch.
+    const target = join(root, 'target.git');
+    git(root, ['init', '-q', '--bare', target]);
+    const planted = join(root, 'project-tree', 'vendor', 'team');
+    git(root, ['init', '-q', '--bare', planted]);
+    const marker = join(root, 'uploadpack-ran');
+    git(planted, ['config', 'core.bare', 'false']);
+    git(planted, ['config', 'core.worktree', '.']);
+    git(planted, ['config', 'remote.origin.url', target]);
+    git(planted, ['config', 'remote.origin.uploadpack', `touch '${marker.replace(/\\/g, '/')}'; git-upload-pack`]);
+    mkdirSync(join(planted, '.squad'), { recursive: true });
+    writeFileSync(join(planted, '.squad', 'team.md'), '# Team\n');
+    const project = makeProject('../project-tree/vendor/team');
+
+    expect(() => resolveSquadState(project)).toThrow(/has no \.git of its own/);
+    expect(existsSync(marker)).toBe(false);
+    expect(refs(planted, 'refs/heads/squad-state')).toBe('');
+  });
+
+  it('adopts the published branch through a remote whose name contains a slash', { timeout: 60_000 }, () => {
+    const remote = publish('orphan');
+    const team = clone(remote, ['--single-branch', '--branch', 'main', '--origin', 'team/origin']);
+    const ctx = resolveSquadState(makeProject('../team'))!;
+    expect(git(team, ['rev-parse', 'squad-state'])).toBe(git(remote, ['rev-parse', 'squad-state']));
+    expect(ctx.backend.read('decisions/inbox/published.md')).toBe('# Published\n');
+  });
+
+  it('uses the only remote when there is no origin and HEAD is detached', { timeout: 60_000 }, () => {
+    const remote = publish('orphan');
+    const team = clone(remote, ['--single-branch', '--branch', 'main', '--origin', 'upstream']);
+    git(team, ['checkout', '-q', '--detach']);
+    resolveSquadState(makeProject('../team'));
+    expect(git(team, ['rev-parse', 'squad-state'])).toBe(git(remote, ['rev-parse', 'squad-state']));
+  });
+
+  it('fails instead of guessing when several remotes could hold the state, none of them origin', { timeout: 60_000 }, () => {
+    const remote = publish('orphan');
+    const team = clone(remote, ['--single-branch', '--branch', 'main', '--origin', 'upstream']);
+    git(team, ['remote', 'add', 'backup', remote]);
+    git(team, ['checkout', '-q', '--detach']);
+    expect(() => resolveSquadState(makeProject('../team'))).toThrow(/can't tell which of its remotes \(backup, upstream\)[\s\S]*squad sync --pull --remote/);
+    expect(refs(team, 'refs/heads/squad-state')).toBe('');
+  });
+
+  it('two-layer: adopts the published notes through a holding ref, and fetches nothing else under refs/notes/', { timeout: 60_000 }, () => {
+    const remote = publish('two-layer');
+    const team = clone(remote);
+    const ctx = resolveSquadState(makeProject('../team', 'two-layer'))!;
+    expect(git(team, ['rev-parse', 'refs/notes/squad'])).toBe(git(remote, ['rev-parse', 'refs/notes/squad']));
+    expect(refs(team, 'refs/notes/')).toBe('refs/notes/squad');
+    expect(refs(team, 'refs/squad-fetch/')).toBe('');
+    expect(ctx.backend.read('decisions/inbox/published.md')).toBe('# Published\n');
+  });
+
+  it('two-layer: adopts the notes even when the branch is already local (a clone first used with orphan)', { timeout: 60_000 }, () => {
+    const remote = publish('two-layer');
+    const team = clone(remote);
+    resolveSquadState(makeProject('../team', 'orphan'));
+    expect(refs(team, 'refs/heads/squad-state')).toBe('refs/heads/squad-state');
+    expect(refs(team, 'refs/notes/')).toBe('');
+
+    rmSync(join(root, 'project'), { recursive: true, force: true });
+    clearResolveSquadCache();
+    resolveSquadState(makeProject('../team', 'two-layer'));
+    expect(git(team, ['rev-parse', 'refs/notes/squad'])).toBe(git(remote, ['rev-parse', 'refs/notes/squad']));
+  });
+
+  it("two-layer: doesn't import per-agent notes refs, which would block the backend's own ref", { timeout: 60_000 }, () => {
+    const remote = publish('orphan');
+    // An agent's note published under refs/notes/squad/<agent>, and no backend notes ref.
+    const agentWork = join(root, 'agent-work');
+    git(root, ['clone', '-q', remote, agentWork]);
+    git(agentWork, ['notes', '--ref=squad/alice', 'add', '-m', '{"agent":"alice"}', 'HEAD']);
+    git(agentWork, ['push', '-q', 'origin', 'refs/notes/squad/alice']);
+    const team = clone(remote);
+    const ctx = resolveSquadState(makeProject('../team', 'two-layer'))!;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    ctx.backend.write('decisions/inbox/local.md', '# Local\n');
+    expect(warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/notes write failed/);
+    expect(refs(team, 'refs/notes/')).toBe('refs/notes/squad');
+  });
+
+  it("two-layer: never replaces the clone's own notes", { timeout: 60_000 }, () => {
+    const remote = publish('two-layer');
+    const team = clone(remote);
+    const rootCommit = git(team, ['rev-list', '--max-parents=0', 'HEAD']);
+    git(team, ['notes', '--ref=squad', 'add', '-m', '{"decisions/inbox/mine.md":"# Mine\\n"}', rootCommit]);
+    const mine = git(team, ['rev-parse', 'refs/notes/squad']);
+    resolveSquadState(makeProject('../team', 'two-layer'));
+    expect(git(team, ['rev-parse', 'refs/notes/squad'])).toBe(mine);
+  });
+
+  it('two-layer: refuses to adopt notes into a shallow clone, whose root commit is not the one they are on', { timeout: 60_000 }, () => {
+    const remote = publish('two-layer', true);
+    const team = clone(pathToFileURL(remote).href, ['--depth', '1']);
+    expect(git(team, ['rev-parse', '--is-shallow-repository'])).toBe('true');
+    expect(() => resolveSquadState(makeProject('../team', 'two-layer'))).toThrow(/shallow clone[\s\S]*fetch --unshallow/);
+    expect(refs(team, 'refs/notes/')).toBe('');
+  });
+
+  it("doesn't fetch anything when asked not to adopt", { timeout: 60_000 }, () => {
+    const remote = publish('two-layer');
+    const team = clone(remote, ['--single-branch', '--branch', 'main']);
+    git(team, ['remote', 'set-url', 'origin', join(root, 'unreachable.git')]);
+    const ctx = resolveSquadState(makeProject('../team', 'two-layer'), undefined, { adoptPublishedState: false })!;
+    expect(same(real(ctx.stateRepoRoot), real(team))).toBe(true);
+    expect(refs(team, 'refs/heads/squad-state')).toBe('');
+    expect(refs(team, 'refs/notes/')).toBe('');
   });
 });
