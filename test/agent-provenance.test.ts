@@ -1129,7 +1129,7 @@ ${section('Activation evidence', {
     }])).toThrow(/cannot change role/);
   });
 
-  it('rejects id, display-name, and inferred-rename collisions', () => {
+  it('rejects id and display-name collisions', () => {
     const candidate = {
       id: 'runtime-engineer',
       displayName: 'Kepler',
@@ -1142,13 +1142,112 @@ ${section('Activation evidence', {
       candidate,
       { ...candidate, id: 'quality-engineer', role: 'Quality Engineer', displayName: 'KEPLER' },
     ])).toThrow(/Duplicate candidate display name/);
+  });
 
-    expect(() => reconcileAgentProvenanceRegistry(fixture('valid'), [{
-      id: 'renamed',
+  it.each(['active', 'inactive'] as const)(
+    'rejects a same-role replacement of an unclaimed %s owner when retiring missing members',
+    (status) => {
+      const existing = parseAgentProvenanceRegistry(fixture('valid')).registry;
+      existing.agents['runtime-engineer']!.status = status;
+
+      expect(() => reconcileAgentProvenanceRegistry(existing, [{
+        id: 'renamed',
+        displayName: 'Nova',
+        role: 'Runtime Engineer',
+        universe: 'descriptive',
+      }], { retireMissing: true }))
+        .toThrow(/owner\(s\) runtime-engineer; supply the existing stable id/);
+    },
+  );
+
+  it('allows a new id for a retired same-role owner when retiring missing members', () => {
+    const existing = reconcileAgentProvenanceRegistry(fixture('valid'), [], {
+      retireMissing: true,
+      generatedAt: '2026-09-22T20:00:00.000Z',
+    });
+    const registry = reconcileAgentProvenanceRegistry(existing, [{
+      id: 'second-runtime-engineer',
       displayName: 'Nova',
       role: 'Runtime Engineer',
       universe: 'descriptive',
-    }])).toThrow(/supply the existing stable id/);
+    }], { retireMissing: true });
+
+    expect(Object.keys(registry.agents).sort()).toEqual(['runtime-engineer', 'second-runtime-engineer']);
+    expect(registry.agents['runtime-engineer']).toEqual(existing.agents['runtime-engineer']);
+    expect(registry.agents['second-runtime-engineer']).toMatchObject({
+      display_name: 'Nova', role: 'Runtime Engineer', status: 'active',
+    });
+  });
+
+  it.each(['default', 'explicit additive'])(
+    'allows a new agent to share a role in a %s reconciliation',
+    (mode) => {
+      const candidates = [{
+        id: 'second-runtime-engineer',
+        displayName: 'Nova',
+        role: 'Runtime Engineer',
+        universe: 'descriptive',
+      }];
+      const registry = mode === 'default'
+        ? reconcileAgentProvenanceRegistry(fixture('valid'), candidates)
+        : reconcileAgentProvenanceRegistry(fixture('valid'), candidates, { retireMissing: false });
+
+      expect(Object.keys(registry.agents).sort()).toEqual(['runtime-engineer', 'second-runtime-engineer']);
+      expect(registry.agents).toMatchObject({
+        'runtime-engineer': { display_name: 'Kepler', role: 'Runtime Engineer', status: 'active' },
+        'second-runtime-engineer': { display_name: 'Nova', role: 'Runtime Engineer', status: 'active' },
+      });
+    },
+  );
+
+  it.each([
+    ['owner first', false],
+    ['new member first', true],
+  ])('allows a shared role when the existing owner is retained (%s)', (_label, newFirst) => {
+    const owner = {
+      id: 'runtime-engineer',
+      displayName: 'Kepler',
+      role: 'Runtime Engineer',
+      universe: 'descriptive',
+    };
+    const second = {
+      id: 'second-runtime-engineer',
+      displayName: 'Nova',
+      role: 'Runtime Engineer',
+      universe: 'descriptive',
+    };
+    const registry = reconcileAgentProvenanceRegistry(
+      fixture('valid'),
+      newFirst ? [second, owner] : [owner, second],
+      { retireMissing: true },
+    );
+
+    expect(Object.keys(registry.agents).sort()).toEqual(['runtime-engineer', 'second-runtime-engineer']);
+    expect(registry.agents).toMatchObject({
+      'runtime-engineer': { display_name: 'Kepler', role: 'Runtime Engineer', status: 'active' },
+      'second-runtime-engineer': { display_name: 'Nova', role: 'Runtime Engineer', status: 'active' },
+    });
+  });
+
+  it('still rejects an unclaimed same-role owner when another owner is retained', () => {
+    const owner = {
+      id: 'runtime-engineer',
+      displayName: 'Kepler',
+      role: 'Runtime Engineer',
+      universe: 'descriptive',
+    };
+    const second = {
+      id: 'second-runtime-engineer',
+      displayName: 'Nova',
+      role: 'Runtime Engineer',
+      universe: 'descriptive',
+    };
+    const existing = reconcileAgentProvenanceRegistry(fixture('valid'), [second], { retireMissing: false });
+
+    expect(() => reconcileAgentProvenanceRegistry(existing, [
+      owner,
+      { ...second, id: 'new-runtime-engineer', displayName: 'Orion' },
+    ], { retireMissing: true })).toThrow(/owner\(s\) second-runtime-engineer; supply the existing stable id/);
   });
 
   it.each(['agent-', 'agent--one', '-agent', 'Agent'])(

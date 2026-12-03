@@ -257,6 +257,41 @@ describe('squad cast', () => {
     expect(castOutput).toContain('Probe');
   });
 
+  it('casts distinct active members with the same role (#2524)', async () => {
+    const sq = join(TEST_ROOT, '.squad');
+    await mkdir(join(sq, 'agents'), { recursive: true });
+    await writeFile(join(sq, 'team.md'), '# Team\n\n## Members\n\n| Name | Role | Charter | Status |\n|------|------|---------|--------|\n');
+    await writeFile(join(sq, 'routing.md'), '# Routing\n');
+    await writeFile(join(sq, 'decisions.md'), '# Decisions\n');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    const { runCastAdd } = await import('@bradygaster/squad-cli/commands/cast');
+    const alpha = await runCastAdd(TEST_ROOT, { name: 'Alpha', role: 'Test Engineer' });
+    const beta = await runCastAdd(TEST_ROOT, { name: 'Beta', role: 'Test Engineer' });
+
+    expect(alpha.agentId).toBe('alpha');
+    expect(beta.agentId).toBe('beta');
+    const registry = JSON.parse(await readFile(join(sq, 'casting', 'registry.json'), 'utf-8')) as {
+      agents: Record<string, { display_name: string; role: string; status: string }>;
+    };
+    expect(Object.keys(registry.agents).sort()).toEqual(['alpha', 'beta']);
+    expect(registry.agents).toMatchObject({
+      alpha: { display_name: 'Alpha', role: 'Test Engineer', status: 'active' },
+      beta: { display_name: 'Beta', role: 'Test Engineer', status: 'active' },
+    });
+
+    const teamMd = await readFile(join(sq, 'team.md'), 'utf-8');
+    const routingMd = await readFile(join(sq, 'routing.md'), 'utf-8');
+    for (const [name, id] of [['Alpha', 'alpha'], ['Beta', 'beta']] as const) {
+      const teamRows = teamMd.split('\n').filter((row) => row.startsWith(`| ${name} |`));
+      const routingRows = routingMd.split('\n').filter((row) => row.split('|')[2]?.trim() === name);
+      expect(teamRows).toHaveLength(1);
+      expect(teamRows[0]).toContain(`| ${name} | Test Engineer |`);
+      expect(teamRows[0]).toContain(`.squad/agents/${id}/charter.md`);
+      expect(routingRows).toEqual([`| Test Engineer | ${name} | — |`]);
+    }
+  });
+
   describe('built-in members in team.md (#2522)', () => {
     const INIT_TEAM_MD = [
       '# Squad Team',

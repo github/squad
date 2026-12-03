@@ -1143,8 +1143,10 @@ function loadExistingRegistry(value: unknown, generatedAt: string): AgentProvena
  *
  * Candidates bind only through their explicit immutable id. Display name,
  * role, labels, paths, and other incidental signals never establish identity.
- * A rename therefore supplies the existing id with a new displayName. Missing
- * members are tombstoned when retireMissing is true, and ids are never reused.
+ * A rename therefore supplies the existing id with a new displayName. When
+ * retireMissing is true, missing members are tombstoned and a new id sharing
+ * a role with an unclaimed non-retired member is rejected as a possible
+ * implicit rename. Multiple members may share a role, and ids are never reused.
  */
 export function reconcileAgentProvenanceRegistry(
   existingValue: unknown,
@@ -1154,7 +1156,7 @@ export function reconcileAgentProvenanceRegistry(
   const generatedAt = options.generatedAt ?? new Date().toISOString();
   const existing = loadExistingRegistry(existingValue, generatedAt);
   const nextAgents: Record<string, AgentProvenanceRecord> = { ...existing.agents };
-  const claimedIds = new Set<string>();
+  const claimedIds = new Set(candidates.map((candidate) => candidate.id));
   const candidateIds = new Set<string>();
   const candidateNames = new Set<string>();
 
@@ -1178,10 +1180,6 @@ export function reconcileAgentProvenanceRegistry(
     candidateNames.add(normalizedName);
 
     const id = candidate.id;
-    if (claimedIds.has(id)) {
-      throw new AgentProvenanceError(`Multiple candidates resolve to agent id "${id}"`);
-    }
-    claimedIds.add(id);
     const previous = existing.agents[id];
     const displayCollision = Object.entries(existing.agents).find(([existingId, record]) =>
       existingId !== id && normalizedDisplayName(record.display_name) === normalizedName,
@@ -1191,9 +1189,11 @@ export function reconcileAgentProvenanceRegistry(
         `Display name "${displayName}" belongs to agent id "${displayCollision[0]}"`,
       );
     }
-    if (!previous) {
+    if (!previous && options.retireMissing === true) {
       const roleHints = Object.entries(existing.agents)
-        .filter(([, record]) => record.status !== 'retired' && record.role === role)
+        .filter(([existingId, record]) =>
+          record.status !== 'retired' && record.role === role && !claimedIds.has(existingId),
+        )
         .map(([existingId]) => existingId);
       if (roleHints.length > 0) {
         throw new AgentProvenanceError(
