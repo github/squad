@@ -14,7 +14,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { checkWorktreeEol } from '@bradygaster/squad-cli/commands/doctor';
 import { listContentModified, listWorktreeCrlf } from '../../scripts/check-shebang-eol.mjs';
@@ -36,8 +36,12 @@ function isolateGitEnvironment(): void {
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
 }
 
-// The in-process Doctor and repair helpers also launch Git.
-beforeEach(isolateGitEnvironment);
+function fixtureDirectory(prefix: string): string {
+  isolateGitEnvironment();
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  created.push(dir);
+  return dir;
+}
 
 afterEach(() => {
   try {
@@ -56,8 +60,7 @@ afterEach(() => {
  * every pre-#1790 Windows checkout looks like after pulling the fix.
  */
 function makeRepo(files: Record<string, string> = { 'tool.mjs': SHEBANG_SCRIPT }): string {
-  const dir = mkdtempSync(join(tmpdir(), 'crlf-worktree-'));
-  created.push(dir);
+  const dir = fixtureDirectory('crlf-worktree-');
   execFileSync('git', ['init', '-q', '--template='], { cwd: dir });
   execFileSync('git', ['config', '--local', 'user.email', 'test@example.com'], { cwd: dir });
   execFileSync('git', ['config', '--local', 'user.name', 'Test'], { cwd: dir });
@@ -191,7 +194,6 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     vi.stubEnv('GIT_WORK_TREE', canary);
     vi.stubEnv('GIT_INDEX_FILE', index);
     vi.stubEnv('GIT_CONFIG_GLOBAL', config);
-    isolateGitEnvironment();
 
     verifyDoctorRecovery(makeRepo(), process.execPath, [CLI_ENTRY]);
     const repairDir = makeRepo();
@@ -248,14 +250,12 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
   });
 
   it('is not applicable outside a git repo', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'crlf-nogit-'));
-    created.push(dir);
+    const dir = fixtureDirectory('crlf-nogit-');
     expect(checkWorktreeEol(dir)).toBeUndefined();
   });
 
   it('is not applicable when the repo pins nothing to eol=lf', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'crlf-nopin-'));
-    created.push(dir);
+    const dir = fixtureDirectory('crlf-nopin-');
     execFileSync('git', ['init', '-q', '--template='], { cwd: dir });
     execFileSync('git', ['config', '--local', 'user.email', 'test@example.com'], { cwd: dir });
     execFileSync('git', ['config', '--local', 'user.name', 'Test'], { cwd: dir });
