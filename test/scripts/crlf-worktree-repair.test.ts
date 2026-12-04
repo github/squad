@@ -25,6 +25,8 @@ const CLI_ENTRY = join(process.cwd(), 'packages/squad-cli/dist/cli-entry.js');
 const npmLauncher = process.env['SQUAD_TEST_CRLF_NPM_BIN'];
 const standaloneDir = process.env['SQUAD_TEST_CRLF_STANDALONE_DIR'];
 const standaloneLaunchers = process.platform === 'win32' ? ['squad.exe', 'squad.cmd', 'squad.ps1'] : ['squad'];
+const EMPTY_GIT_CONFIG = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const DOCTOR_RECOVERY_TIMEOUT_MS = 65_000;
 
 const created: string[] = [];
 
@@ -32,7 +34,7 @@ function isolateGitEnvironment(): void {
   for (const name of Object.keys(process.env)) {
     if (/^(?:GIT_|SQUAD_STANDALONE_HOME$)/i.test(name)) vi.stubEnv(name, undefined);
   }
-  vi.stubEnv('GIT_CONFIG_GLOBAL', process.platform === 'win32' ? 'NUL' : '/dev/null');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', EMPTY_GIT_CONFIG);
   vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
 }
 
@@ -152,12 +154,13 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
       timeout: 30_000,
       windowsHide: true,
     };
-    const result = process.platform === 'win32' && /\.(?:cmd|ps1)$/i.test(launcher)
+    const runDoctor = () => process.platform === 'win32' && /\.(?:cmd|ps1)$/i.test(launcher)
       ? spawnSync('powershell.exe', [
           '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
           `& '${launcher.replace(/'/g, "''")}' doctor; exit $LASTEXITCODE`,
         ], options)
       : spawnSync(launcher, [...launcherArgs, 'doctor'], options);
+    const result = runDoctor();
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr || result.stdout).toBe(1);
     const diagnostic = result.stdout.split('\n').find(line => line.includes('working tree line endings'));
@@ -175,12 +178,22 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     const converted = working.replace(/\r\n/g, '\n');
     writeFileSync(file, converted);
     expect(eolOf(dir, 'tool.mjs')).toContain('w/lf');
-    expect(checkWorktreeEol(dir)?.status).toBe('pass');
+
+    const recovered = runDoctor();
+    expect(recovered.error).toBeUndefined();
+    const recoveredDiagnostic = recovered.stdout.split('\n').find(line => line.includes('working tree line endings'));
+    expect(recoveredDiagnostic, recovered.stderr || recovered.stdout)
+      .toContain('1 LF-pinned file(s) all LF on disk');
+    const failureCount = (stdout: string) => Number(stdout.match(/^Summary: \d+ passed, (\d+) failed,/m)?.[1]);
+    const remainingFailures = failureCount(recovered.stdout);
+    expect(remainingFailures, recovered.stdout).toBeGreaterThanOrEqual(0);
+    expect(remainingFailures).toBe(failureCount(result.stdout) - 1);
+    expect(recovered.status, recovered.stderr || recovered.stdout).toBe(remainingFailures === 0 ? 0 : 1);
     expect(indexContents()).toBe(staged);
-    expect(readFileSync(file, 'utf8')).toBe(staged + 'console.log("unstaged");\n');
+    expect(readFileSync(file, 'utf8')).toBe(converted);
   }
 
-  it('keeps the Doctor fixture and repair away from inherited Git paths', () => {
+  it('isolates inherited Git paths before creating Doctor and repair fixtures', () => {
     const canary = makeRepo();
     const gitDir = join(canary, '.git');
     const config = join(gitDir, 'config');
@@ -190,17 +203,32 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     crlfOnDisk(canary, 'tool.mjs');
     const before = files.map(file => readFileSync(file));
 
-    vi.stubEnv('GIT_DIR', gitDir);
-    vi.stubEnv('GIT_WORK_TREE', canary);
-    vi.stubEnv('GIT_INDEX_FILE', index);
-    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    const inheritedGit = {
+      GIT_DIR: gitDir,
+      GIT_WORK_TREE: canary,
+      GIT_INDEX_FILE: index,
+      GIT_CONFIG_GLOBAL: config,
+    };
+    const makeRepoWithInheritedGitPaths = () => {
+      for (const [name, value] of Object.entries(inheritedGit)) {
+        vi.stubEnv(name, value);
+        expect(process.env[name], name).toBe(value);
+      }
+      const dir = makeRepo();
+      for (const name of Object.keys(inheritedGit)) {
+        expect(process.env[name], name).toBe(name === 'GIT_CONFIG_GLOBAL' ? EMPTY_GIT_CONFIG : undefined);
+      }
+      return dir;
+    };
 
-    verifyDoctorRecovery(makeRepo(), process.execPath, [CLI_ENTRY]);
-    const repairDir = makeRepo();
+    verifyDoctorRecovery(makeRepoWithInheritedGitPaths(), process.execPath, [CLI_ENTRY]);
+    expect(files.map(file => readFileSync(file))).toEqual(before);
+
+    const repairDir = makeRepoWithInheritedGitPaths();
     crlfOnDisk(repairDir, 'tool.mjs');
     expect(repair(repairDir).repaired).toEqual(['tool.mjs']);
     expect(files.map(file => readFileSync(file))).toEqual(before);
-  }, 35_000);
+  }, DOCTOR_RECOVERY_TIMEOUT_MS);
 
   it('gives the same recovery advice in a Squad checkout fixture', () => {
     const dir = makeRepo();
@@ -211,16 +239,16 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
       scripts: { 'fix:crlf': 'node scripts/fix-crlf-worktree.mjs' },
     }));
     verifyDoctorRecovery(dir, process.execPath, [CLI_ENTRY]);
-  }, 35_000);
+  }, DOCTOR_RECOVERY_TIMEOUT_MS);
 
   it.skipIf(!npmLauncher)('gives recovery guidance through the npm-global launcher', () => {
     verifyDoctorRecovery(makeRepo(), resolve(npmLauncher!));
-  }, 35_000);
+  }, DOCTOR_RECOVERY_TIMEOUT_MS);
 
   it.skipIf(!standaloneDir).each(standaloneLaunchers)(
     'gives recovery guidance through the standalone %s launcher',
     launcher => verifyDoctorRecovery(makeRepo(), resolve(standaloneDir!, launcher)),
-    35_000,
+    DOCTOR_RECOVERY_TIMEOUT_MS,
   );
 
   it('names a CRLF path containing spaces', () => {
