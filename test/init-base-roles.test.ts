@@ -68,6 +68,14 @@ describe('buildInitModePrompt — base roles opt-in (#379)', () => {
 
     expect(explicitFalse).toBe(defaultPrompt);
   });
+
+  it.each([false, true])('excludes all four built-ins from proposals with useBaseRoles=%s (#2597)', (useBaseRoles) => {
+    const prompt = buildInitModePrompt({ teamRoot, useBaseRoles });
+
+    expect(prompt).toContain(
+      'Scribe, Ralph, Rai, and Fact Checker are always included automatically — do NOT include them in your proposal',
+    );
+  });
 });
 
 describe('.init-roles marker file lifecycle', () => {
