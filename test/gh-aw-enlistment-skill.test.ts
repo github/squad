@@ -173,7 +173,7 @@ function fencedBlocks(text: string): string[] {
 }
 
 function hasWorkflowInstallSnippet(markdown: string): boolean {
-  return fencedBlocks(markdown).some(block => /\bgh\s+aw\s+add\b/.test(block.replace(/\\\n/g, '')));
+  return /\bgh\s+aw\s+add\b/.test(markdown.replace(/\\\r?\n/g, ''));
 }
 
 function readRaw(rel: string): string {
@@ -1352,10 +1352,12 @@ describe('gh-aw-enlistment skill', () => {
     });
 
     it.each([
-      'echo setup && gh aw add "github/squad/workflows@dev"',
-      'echo setup && gh \\\n  aw add "github/squad/workflows@dev"',
-    ])('detects an install snippet after a shell prefix (%j)', command => {
-      const mutatedReadme = [readLF('README.md'), '', '```bash', command, '```'].join('\n');
+      ['prefixed command', ['```bash', 'echo setup && gh aw add "github/squad/workflows@dev"', '```']],
+      ['continued command', ['```bash', 'echo setup && gh \\', '  aw add "github/squad/workflows@dev"', '```']],
+      ['tilde fence', ['~~~bash', 'gh aw add \\', '  github/squad/workflows/squad.md@latest', '~~~']],
+      ['indented code block', ['    gh aw add \\', '      github/squad/workflows/squad.md@latest']],
+    ])('detects an unexpected README install in a %s', (_form, lines) => {
+      const mutatedReadme = [readLF('README.md'), '', ...lines].join('\n');
       expect(hasWorkflowInstallSnippet(mutatedReadme)).toBe(true);
     });
 
@@ -1454,11 +1456,14 @@ describe('gh-aw-enlistment skill', () => {
         quickStart.indexOf(INSTALL_COMMAND),
       );
 
-      const setupSection = guide.slice(
-        guide.indexOf('### Enable GitHub Issues'),
-        guide.indexOf('### Set Actions pull-request permissions (Profile A, recommended)'),
-      );
-      expect(setupSection).toContain(issuesGuard);
+      const setupStart = guide.indexOf('\n## Setup\n');
+      expect(setupStart, 'the guide must have a manual Setup section').toBeGreaterThan(-1);
+      const setupEnd = guide.indexOf('\n## ', setupStart + 1);
+      const setupSection = guide.slice(setupStart, setupEnd);
+      const manualGuardIndex = setupSection.indexOf(issuesGuard);
+      expect(manualGuardIndex, 'manual setup must verify Issues').toBeGreaterThan(-1);
+      expect(setupSection.indexOf(INSTALL_COMMAND), 'manual setup must install after verifying Issues')
+        .toBeGreaterThan(manualGuardIndex);
     });
 
     it('activates slash commands only after the bootstrap PR reaches the default branch', () => {
