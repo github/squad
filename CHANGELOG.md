@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Casting:** additive casts now accept multiple members that share a role;
+  retiring recasts still require the existing stable id for a same-role
+  replacement (#2524).
+
 ## [2.0.0] - 2026-11-18
 
 Squad 2.0 brings one shared team to seven AI hosts and includes all four 2.0
