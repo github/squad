@@ -5,6 +5,7 @@
 
 import { join } from 'node:path';
 import { FSStorageProvider } from '@bradygaster/squad-sdk';
+import { localDateStamp } from '@bradygaster/squad-sdk';
 import {
   getRoleById,
   generateCharterFromRole,
@@ -825,7 +826,7 @@ export async function createTeam(teamRoot: string, proposal: CastProposal): Prom
       '## Project Context',
       '',
       `- **Project:** ${projectName}`,
-      `- **Created:** ${new Date().toISOString().split('T')[0]}`,
+      `- **Created:** ${localDateStamp()}`,
       '',
     ].join('\n');
     await storage.write(teamPath, insertCopilotSection(freshContent, false));

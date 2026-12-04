@@ -9,6 +9,7 @@
 
 import type { ParsedHistory, HistorySection } from '../../agents/history-shadow.js';
 import { normalizeEol } from '../../utils/normalize-eol.js';
+import { localDateStamp } from '../../utils/local-date.js';
 
 export type { ParsedHistory, HistorySection };
 
@@ -117,6 +118,6 @@ export function serializeHistoryAppend(
   entry: string,
   date?: string,
 ): string {
-  const dateStr = date ?? new Date().toISOString().split('T')[0];
+  const dateStr = date ?? localDateStamp();
   return `### ${dateStr}\n\n${entry}\n`;
 }

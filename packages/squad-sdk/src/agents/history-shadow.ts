@@ -12,6 +12,7 @@ import { FSStorageProvider } from '../storage/fs-storage-provider.js';
 import type { SquadState } from '../state/squad-state.js';
 import * as path from 'path';
 import { ConfigurationError } from '../adapter/errors.js';
+import { localDateStamp } from '../utils/local-date.js';
 
 // ---------------------------------------------------------------------------
 // Async mutex — prevents read-modify-write races when multiple agents
@@ -236,7 +237,7 @@ export async function appendToHistory(
       const sectionRegex = new RegExp(`^${sectionHeader}\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'm');
       const match = historyContent.match(sectionRegex);
       
-      const timestamp = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+      const timestamp = localDateStamp(); // YYYY-MM-DD (local)
       const entry = `\n### ${timestamp}\n\n${content}\n`;
       
       let updatedContent: string;

@@ -18,6 +18,7 @@
 
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { localDateStamp } from '../utils/local-date.js';
 import { reconcileAgentProvenanceRegistry } from '../casting/agent-provenance.js';
 import {
   CastingCommitInDoubtError,
@@ -402,7 +403,7 @@ function writeOrMergeTeamMembers(
       '## Project Context',
       '',
       `- **Preset:** ${presetName}`,
-      `- **Created:** ${new Date().toISOString().split('T')[0]}`,
+      `- **Created:** ${localDateStamp()}`,
       '',
     ].join('\n');
     storage.mkdirSync(squadDir, { recursive: true });

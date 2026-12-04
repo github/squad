@@ -35,6 +35,7 @@ export * from './runtime/otel-metrics.js';
 export * from './runtime/rework.js';
 export { getMeter, getTracer } from './runtime/otel.js';
 export { safeTimestamp } from './utils/safe-timestamp.js';
+export { localDateStamp, localTimestampStamp, localTimestampWithOffset } from './utils/local-date.js';
 export { EventBus as RuntimeEventBus } from './runtime/event-bus.js';
 export {
   type SquadManifest,

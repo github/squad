@@ -23,6 +23,7 @@ import { addSquadStateGitignoreBlock, removeSquadStateGitignoreBlock } from './g
 import { syncTeamCapabilities } from './team-capabilities.js';
 import { ensureCastingRegistryPair } from '../casting/durable-registry.js';
 import { detectPlatformFromUrl } from '../platform/detect.js';
+import { localDateStamp } from '../utils/local-date.js';
 
 // ============================================================================
 // Manifest-Curated Skills (must stay in sync with TEMPLATE_MANIFEST in CLI)
@@ -605,7 +606,7 @@ function generateInitialHistory(
   userName?: string
 ): string {
   const displayName = agent.displayName || AGENT_TEMPLATES[agent.role]?.displayName || titleCase(agent.name);
-  const now = new Date().toISOString().split('T')[0];
+  const now = localDateStamp();
 
   return `# Project Context
 
@@ -1326,7 +1327,7 @@ No decisions recorded yet.
 ## Project Context
 
 - **Project:** ${projectName}
-${projectDescription ? `- **Description:** ${projectDescription}\n` : ''}- **Created:** ${new Date().toISOString().split('T')[0]}
+${projectDescription ? `- **Description:** ${projectDescription}\n` : ''}- **Created:** ${localDateStamp()}
 `;
 
     await writeIfNotExists(teamPath, teamContent);

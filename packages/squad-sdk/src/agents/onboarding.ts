@@ -10,6 +10,7 @@
 import { join } from 'path';
 import type { StorageProvider } from '../storage/storage-provider.js';
 import { FSStorageProvider } from '../storage/fs-storage-provider.js';
+import { localDateStamp } from '../utils/local-date.js';
 import type { SquadState } from '../state/squad-state.js';
 
 // ============================================================================
@@ -297,7 +298,7 @@ function generateHistory(
   projectContext?: string,
   userName?: string
 ): string {
-  const now = new Date().toISOString().split('T')[0];
+  const now = localDateStamp();
   
   return `# Project Context
 

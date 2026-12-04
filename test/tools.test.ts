@@ -596,6 +596,43 @@ describe('squad_decide says where a git-branch backend stored the decision (live
   });
 });
 
+// Review feedback on #2569: a decision heading without the UTC offset repeats during a DST fall-back.
+describe('squad_decide headings stay distinct across a DST fall-back', () => {
+  const testRoot = path.join('.', '.test-squad-decide-dst-' + randomUUID());
+  const originalTz = process.env.TZ;
+  beforeEach(() => {
+    process.env.TZ = 'America/Los_Angeles';
+    vi.useFakeTimers({ toFake: ['Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+    fs.rmSync(testRoot, { recursive: true, force: true });
+  });
+
+  it('writes different heading timestamps for the same wall-clock time on either side of the change', async () => {
+    const registry = new ToolRegistry(testRoot);
+    const decide = (author: string) =>
+      registry.getTool('squad_decide')!.handler(
+        { author, summary: 'Use ESM', body: 'Named exports only.' } as DecisionRecord,
+        { sessionId: 's', toolCallId: 't', toolName: 'squad_decide', arguments: {} },
+      );
+
+    vi.setSystemTime(new Date('2026-11-01T08:30:00Z')); // 01:30 PDT
+    await decide('fenster');
+    vi.setSystemTime(new Date('2026-11-01T09:30:00Z')); // 01:30 PST, same wall-clock time
+    await decide('verbal');
+
+    const inboxDir = path.join(testRoot, 'decisions', 'inbox');
+    const headings = fs.readdirSync(inboxDir).map((f) => fs.readFileSync(path.join(inboxDir, f), 'utf-8').split('\n')[0]).sort();
+    expect(headings).toEqual([
+      '### 2026-11-01T01-30-00-0700: Use ESM',
+      '### 2026-11-01T01-30-00-0800: Use ESM',
+    ]);
+  });
+});
+
 describe('squad_decide author validation (Issue #1256)', () => {
   let registry: ToolRegistry;
   let testRoot: string;

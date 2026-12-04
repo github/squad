@@ -19,6 +19,7 @@ import type {
 import type { SkillDefinition } from '../skills/skill-loader.js';
 import { NotFoundError, ParseError } from './domain-types.js';
 import { resolveCollectionPath } from './schema.js';
+import { localDateStamp } from '../utils/local-date.js';
 import { createAgentHandle } from './handles.js';
 import { parseDecisions, serializeDecision, serializeDecisions } from './io/decisions-io.js';
 import { parseRouting, serializeRouting, type ParsedRouting } from './io/routing-io.js';
@@ -109,10 +110,15 @@ export class DecisionsCollection {
     }
   }
 
-  /** Append a new decision. Date is auto-generated if not provided. */
+  /**
+   * Append a new decision. Date is auto-generated if not provided.
+   *
+   * The date is a local calendar date (`YYYY-MM-DD`). Retention (`squad nap`) reads it as local
+   * midnight, so an entry stays for the same number of calendar days wherever the machine is.
+   */
   async add(decision: Omit<Decision, 'date'>): Promise<void> {
     const filePath = `${this.rootDir}/${resolveCollectionPath('decisions')}`;
-    const date = new Date().toISOString().split('T')[0]!;
+    const date = localDateStamp();
     const full: Decision = { ...decision, date };
     const parsed = toParsedDecision(full);
 

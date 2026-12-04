@@ -11,7 +11,7 @@
  * @see packages/squad-cli/src/cli/core/nap.ts
  */
 
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import {
   mkdtempSync,
   writeFileSync,
@@ -515,6 +515,72 @@ describe('Nap — Decision archival', () => {
 // ============================================================================
 // 6. Deep mode (Tier 2)
 // ============================================================================
+
+describe('Nap — Decision age boundary uses the local calendar date', () => {
+  const originalTz = process.env.TZ;
+  afterEach(() => {
+    vi.useRealTimers();
+    if (originalTz === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTz;
+  });
+
+  // Each entry is ~2.8KB: eight are over the 20KB threshold, seven are under it, so archiving one
+  // old entry brings the file under the limit and the count-based fallback does not kick in.
+  function bigDecisions(headings: string[]): string {
+    let out = '# Decisions\n\n';
+    for (const h of headings) out += `### ${h}: Decision\n` + 'z'.repeat(2800) + '\n\n';
+    return out;
+  }
+
+  // 2027-01-29 21:00 in Los Angeles (05:00Z on the 30th). A date-only stamp read as UTC midnight
+  // would put 2026-12-31 at 30.2 days old; read as local midnight it is 29.9 days old.
+  function setPacificEvening() {
+    process.env.TZ = 'America/Los_Angeles';
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-30T05:00:00Z'));
+  }
+
+  it('keeps an entry 29.9 local days old and archives one 30.9 days old (Pacific time)', async () => {
+    setPacificEvening();
+    const squadDir = createTestSquadDir({
+      'decisions.md': bigDecisions(['2026-12-30', '2026-12-31', '2027-01-05', '2027-01-10', '2027-01-15', '2027-01-20', '2027-01-25', '2027-01-28']),
+    });
+
+    await runNap({ squadDir });
+
+    const after = readFileSync(join(squadDir, 'decisions.md'), 'utf-8');
+    expect(after).toContain('### 2026-12-31:'); // under 30 days by the local calendar
+    expect(after).not.toContain('### 2026-12-30:');
+    expect(readFileSync(join(squadDir, 'decisions-archive.md'), 'utf-8')).toContain('### 2026-12-30:');
+  });
+
+  it('keeps a heading with an impossible date as undated instead of rolling it into an older month', async () => {
+    setPacificEvening();
+    const squadDir = createTestSquadDir({
+      'decisions.md': bigDecisions(['2026-12-30', '2026-12-00', '2026-13-01', '2027-01-25', '2027-01-26', '2027-01-27', '2027-01-28', '2027-01-29']),
+    });
+
+    await runNap({ squadDir });
+
+    const after = readFileSync(join(squadDir, 'decisions.md'), 'utf-8');
+    expect(after).not.toContain('### 2026-12-30:'); // genuinely old, archived
+    expect(after).toContain('### 2026-12-00:'); // not a real date, so undated and preserved
+    expect(after).toContain('### 2026-13-01:');
+  });
+
+  it('still reads a legacy date-only heading and an offset timestamp heading', async () => {
+    setPacificEvening();
+    const squadDir = createTestSquadDir({
+      'decisions.md': bigDecisions(['2026-09-01', '2027-01-29T09-15-00-0800', '2027-01-28', '2027-01-27', '2027-01-26', '2027-01-25', '2027-01-24', '2027-01-23']),
+    });
+
+    await runNap({ squadDir });
+
+    const after = readFileSync(join(squadDir, 'decisions.md'), 'utf-8');
+    expect(after).not.toContain('### 2026-09-01:');
+    expect(after).toContain('### 2027-01-29T09-15-00-0800:');
+  });
+});
 
 describe('Nap — Deep mode', () => {
   it('uses more aggressive compression (3 entries instead of 5)', async () => {

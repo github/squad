@@ -12,6 +12,7 @@ import {
   addAgentToConfig,
   generateCharterFromRole,
   getRoleById,
+  localDateStamp,
   syncTeamCapabilities,
 } from '@bradygaster/squad-sdk';
 import {
@@ -401,7 +402,7 @@ export async function runCastAdd(cwd: string, options: CastAddOptions): Promise<
   const catalogRole = getRoleById(roleId);
   const displayRole = catalogRole?.title ?? rawRole;
   const charterContent = buildAgentCharter(rawName, rawRole, slug);
-  const historyContent = `# ${rawName} — History\n\n## Core Context\n\n- **Role:** ${displayRole}\n- **Joined:** ${new Date().toISOString().split('T')[0]}\n\n## Learnings\n\n<!-- Append new learnings below -->\n`;
+  const historyContent = `# ${rawName} — History\n\n## Core Context\n\n- **Role:** ${displayRole}\n- **Joined:** ${localDateStamp()}\n\n## Learnings\n\n<!-- Append new learnings below -->\n`;
 
   storage.mkdirSync(agentDir, { recursive: true });
   storage.writeSync(charterPath, charterContent);

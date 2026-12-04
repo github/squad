@@ -23,6 +23,7 @@ import { validateStateKey } from '../state-backend.js';
 import { spawnParallel, type FanOutDependencies } from '../coordinator/fan-out.js';
 import { LocalMemoryStore, parseMemoryClass, UnknownMemoryClassError, type CopilotMemoryProviderClient, type MemoryClass } from '../memory/index.js';
 import { resolveUpstreams, buildEffectiveUpstreamContext, formatUpstreamReport } from '../upstream/resolver.js';
+import { localDateStamp, localTimestampWithOffset } from '../utils/local-date.js';
 
 const tracer = trace.getTracer('squad-sdk');
 const require = createRequire(import.meta.url);
@@ -628,7 +629,9 @@ export class ToolRegistry {
           const inboxRel = path.relative(this.squadRoot, inboxDir).split(path.sep).join('/');
 
           const decisionId = randomUUID();
-          const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+          // Carries the UTC offset so two decisions made at the same wall-clock time on either side
+          // of a DST fall-back keep distinct headings.
+          const timestamp = localTimestampWithOffset();
           // Lowercase agent slug + summary slug; the summary keeps up to 80 characters so a
           // note is not cut mid-word at 50 (#2299).
           const slug = args.summary
@@ -720,7 +723,7 @@ export class ToolRegistry {
               };
             }
             const sectionName = SECTION_MAP[args.section] ?? 'Learnings';
-            const timestamp = new Date().toISOString().slice(0, 10);
+            const timestamp = localDateStamp();
             await handle.appendHistory(
               sectionName,
               { section: sectionName, content: args.content, timestamp },
@@ -744,7 +747,7 @@ export class ToolRegistry {
           }
 
           const sectionHeader = `## ${SECTION_MAP[args.section] ?? 'Learnings'}`;
-          const timestamp = new Date().toISOString().slice(0, 10);
+          const timestamp = localDateStamp();
           const entry = `\n### ${timestamp}\n${args.content}\n`;
 
           let content = this.storage.readSync(historyFile);
