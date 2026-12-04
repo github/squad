@@ -587,6 +587,361 @@ describe('Conflict Resolution (M5-9)', () => {
       const result = resolveConflicts(baseConfig, conflicts, 'manual');
       expect(result.version).toBe('0.6.0');
     });
+
+    it('use-incoming should preserve nested object when replacing a primitive', () => {
+      const existing = { ...makeConfig(), extra: 42 } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), extra: { nested: 1 } } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as Record<string, unknown>;
+      expect(result.extra).toEqual({ nested: 1 });
+    });
+
+    it('use-incoming should replace nested object with a primitive', () => {
+      const existing = { ...makeConfig(), extra: { nested: 1 } } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), extra: 42 } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as Record<string, unknown>;
+      expect(result.extra).toBe(42);
+    });
+
+    it('use-incoming should replace null with a nested object without throwing', () => {
+      const existing = { ...makeConfig(), extra: null } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), extra: { nested: 1 } } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as Record<string, unknown>;
+      expect(result.extra).toEqual({ nested: 1 });
+    });
+
+    it('use-incoming should match incoming shape for nested object merge', () => {
+      const existing = { ...makeConfig(), a: { x: 1, y: 2 } } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), a: { x: 1, z: 3 } } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as Record<string, unknown>;
+      expect(result.a).toEqual({ x: 1, z: 3 });
+    });
+
+    it('use-incoming should not pollute Object.prototype via __proto__ path segments', () => {
+      const existing = JSON.parse(
+        JSON.stringify({ ...makeConfig(), plugins: { config: { __proto__: 42 } } }),
+      ) as SquadConfig;
+      // Ensure __proto__ is an own enumerable property on existing.plugins.config
+      const existingPlugins = (existing as unknown as Record<string, Record<string, Record<string, unknown>>>).plugins!;
+      existingPlugins.config = JSON.parse('{"__proto__":42}') as Record<string, unknown>;
+      const incoming = {
+        version: '0.6.0',
+        config: JSON.parse('{"plugins":{"config":{"__proto__":{"polluted":true}}}}') as Partial<SquadConfig>,
+      };
+      try {
+        const conflicts = detectConflicts(existing, incoming);
+        resolveConflicts(existing, conflicts, 'use-incoming');
+        expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      } finally {
+        delete (Object.prototype as Record<string, unknown>).polluted;
+      }
+    });
+
+    it.each(['use-incoming', 'merge'] as const)(
+      '%s should ignore __proto__ segments and not pollute Object.prototype in crafted conflicts',
+      (strategy) => {
+        const conflicts: Conflict[] = [
+          '__proto__',
+          '__proto__.polluted',
+          'team.__proto__.polluted',
+          'constructor.prototype.polluted',
+        ].map((path) => ({ path, existingValue: undefined, incomingValue: { polluted: true }, type: 'added' }));
+        try {
+          const result = resolveConflicts(makeConfig(), conflicts, strategy) as unknown as Record<string, unknown>;
+          expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+          expect(Object.getPrototypeOf(result.team)).toBe(Object.prototype);
+          expect(result.polluted).toBeUndefined();
+          expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+        } finally {
+          delete (Object.prototype as Record<string, unknown>).polluted;
+        }
+      },
+    );
+
+    it.each(['use-incoming', 'merge'] as const)(
+      '%s should preserve and update ordinary constructor and prototype config keys safely',
+      (strategy) => {
+        const existing = {
+          ...makeConfig(),
+          plugins: { config: { widget: { prototype: 'old' } } },
+        } as unknown as SquadConfig;
+        const incoming: IncomingBundle = {
+          version: '0.6.0',
+          config: {
+            ...makeConfig(),
+            plugins: { config: { widget: { constructor: 'new' } } },
+          } as unknown as Partial<SquadConfig>,
+        };
+        const conflicts = detectConflicts(existing, incoming);
+        const result = resolveConflicts(existing, conflicts, strategy) as unknown as {
+          plugins: { config: { widget: Record<string, unknown> } };
+        };
+        if (strategy === 'use-incoming') {
+          expect(result.plugins.config.widget).toEqual({ constructor: 'new' });
+        } else {
+          expect(result.plugins.config.widget).toEqual({ prototype: 'old', constructor: 'new' });
+        }
+        expect(({} as Record<string, unknown>).constructor).toBe(Object);
+        expect(Object.getPrototypeOf(result.plugins.config.widget)).toBe(Object.prototype);
+      },
+    );
+
+    it('merge should preserve existing null and primitive ancestors when adding descendants', () => {
+      const existing = { ...makeConfig(), feature: null, count: 42 } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: {
+          ...makeConfig(),
+          feature: { enabled: true },
+          count: { max: 10 },
+        } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'merge') as unknown as Record<string, unknown>;
+      expect(result.feature).toBeNull();
+      expect(result.count).toBe(42);
+    });
+
+    it('merge should preserve existing objects when incoming replaces them with arrays or primitives', () => {
+      const existing = { ...makeConfig(), hooks: { scrubPii: true } } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), hooks: [] } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'merge') as unknown as { hooks: unknown };
+      expect(result.hooks).toEqual({ scrubPii: true });
+    });
+
+    it('use-incoming should preserve empty objects when replacing primitives', () => {
+      const existing = { ...makeConfig(), feature: 42 } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), feature: { nested: {} } } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as { feature: unknown };
+      expect(result.feature).toEqual({ nested: {} });
+    });
+
+    it('use-incoming should preserve array when updating indexed conflict path', () => {
+      const existing = makeConfig();
+      const conflicts: Conflict[] = [
+        { path: 'agents.0.role', existingValue: 'developer', incomingValue: 'lead', type: 'modified' },
+      ];
+      const result = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(Array.isArray(result.agents)).toBe(true);
+      expect(result.agents[0]?.role).toBe('lead');
+      expect(result.agents[0]?.name).toBe('verbal');
+    });
+
+    it('detectConflicts should not report empty object as removed when incoming adds descendants', () => {
+      const existing = { ...makeConfig(), models: { default: 'claude-sonnet-4', tiers: {} } } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: {
+          ...makeConfig(),
+          models: { default: 'claude-sonnet-4', tiers: { fast: ['h'] } },
+        } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      expect(conflicts.find((c) => c.path === 'models.tiers' && c.type === 'removed')).toBeUndefined();
+      expect(conflicts.find((c) => c.path === 'models.tiers.fast' && c.type === 'added')).toBeDefined();
+    });
+
+    it('use-incoming should truncate array when conflict sets agents.length to 0', () => {
+      const existing = makeConfig();
+      const conflicts: Conflict[] = [
+        { path: 'agents.length', existingValue: 1, incomingValue: 0, type: 'modified' },
+      ];
+      const result = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(Array.isArray(result.agents)).toBe(true);
+      expect(result.agents).toHaveLength(0);
+    });
+
+    it('detectConflicts should report object-to-empty-object replacement as modified', () => {
+      const existing = { ...makeConfig(), models: { default: 'claude-sonnet-4', tiers: { fast: ['h'] } } } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: {
+          ...makeConfig(),
+          models: { default: 'claude-sonnet-4', tiers: {} },
+        } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const tiersConflict = conflicts.find((c) => c.path === 'models.tiers');
+      expect(tiersConflict).toEqual({
+        path: 'models.tiers',
+        existingValue: { fast: ['h'] },
+        incomingValue: {},
+        type: 'modified',
+      });
+      expect(conflicts.some((c) => c.path === 'models.tiers.fast' && c.type === 'removed')).toBe(false);
+      const resolved = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(resolved.models.tiers).toEqual({});
+    });
+
+    it('use-incoming should prune empty object ancestors after deletion', () => {
+      const existing = { ...makeConfig(), extra: { nested: { leaf: 1, other: 2 } } } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: makeConfig(),
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      expect(conflicts).toEqual([
+        { path: 'extra', existingValue: { nested: { leaf: 1, other: 2 } }, incomingValue: undefined, type: 'removed' },
+      ]);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as Record<string, unknown>;
+      expect('extra' in result).toBe(false);
+      expect(detectConflicts(result as unknown as SquadConfig, incoming)).toEqual([]);
+
+      const existingWithSibling = {
+        ...makeConfig(),
+        extra: { keep: 1, drop: { a: 1, b: 2 } },
+      } as unknown as SquadConfig;
+      const incomingWithSibling: IncomingBundle = {
+        version: '0.6.0',
+        config: { ...makeConfig(), extra: { keep: 1 } } as unknown as Partial<SquadConfig>,
+      };
+      const siblingConflicts = detectConflicts(existingWithSibling, incomingWithSibling);
+      expect(siblingConflicts).toEqual([
+        { path: 'extra.drop', existingValue: { a: 1, b: 2 }, incomingValue: undefined, type: 'removed' },
+      ]);
+      const resolvedSibling = resolveConflicts(existingWithSibling, siblingConflicts, 'use-incoming') as unknown as {
+        extra: Record<string, unknown>;
+      };
+      expect(resolvedSibling.extra).toEqual({ keep: 1 });
+    });
+
+    it('use-incoming should not prune empty containers when removed leaf does not exist', () => {
+      const existing = { ...makeConfig(), models: { default: 'claude-sonnet-4', tiers: {} } } as unknown as SquadConfig;
+      const conflicts: Conflict[] = [
+        { path: 'models.tiers.fast', existingValue: ['h'], incomingValue: undefined, type: 'removed' },
+      ];
+      const result = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(result.models.tiers).toEqual({});
+    });
+
+    it('use-incoming should not prune empty objects through array elements', () => {
+      const existing = {
+        ...makeConfig(),
+        plugins: { config: { items: [{ enabled: true }] } },
+      } as unknown as SquadConfig;
+      const conflicts: Conflict[] = [
+        { path: 'plugins.config.items.0.enabled', existingValue: true, incomingValue: undefined, type: 'removed' },
+      ];
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as {
+        plugins: { config: { items: unknown[] } };
+      };
+      expect(result.plugins.config.items).toEqual([{}]);
+      expect(JSON.stringify(result.plugins.config.items)).toBe('[{}]');
+    });
+
+    it('use-incoming should preserve unrequested parent when removing only a leaf conflict', () => {
+      const existing = { ...makeConfig(), models: { default: 'claude-sonnet-4', tiers: { fast: ['h'] } } } as unknown as SquadConfig;
+      const conflicts: Conflict[] = [
+        { path: 'models.tiers.fast', existingValue: ['h'], incomingValue: undefined, type: 'removed' },
+      ];
+      const result = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(result.models.tiers).toEqual({});
+    });
+
+    it('use-incoming should preserve required containers when partial incoming bundle omits models', () => {
+      const existing = makeConfig();
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { version: '1.0.0' },
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      expect(conflicts.some((c) => c.path === 'models' && c.type === 'removed')).toBe(false);
+      expect(conflicts.some((c) => c.path === 'agents' && c.type === 'removed')).toBe(false);
+      expect(conflicts.some((c) => c.path === 'routing.rules' && c.type === 'removed')).toBe(false);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(result.models).toBeDefined();
+      expect(result.models.tiers).toEqual({});
+      expect(Array.isArray(result.agents)).toBe(true);
+      expect(Array.isArray(result.routing.rules)).toBe(true);
+
+      const existingWithEmptyTiers = {
+        ...makeConfig(),
+        models: { default: 'claude-sonnet-4', tiers: {} },
+      } as unknown as SquadConfig;
+      const emptyTierConflicts = detectConflicts(existingWithEmptyTiers, incoming);
+      expect(emptyTierConflicts.some((c) => c.path === 'models.tiers' && c.type === 'removed')).toBe(false);
+      const resolvedEmptyTiers = resolveConflicts(existingWithEmptyTiers, emptyTierConflicts, 'use-incoming');
+      expect(resolvedEmptyTiers.models.tiers).toEqual({});
+    });
+
+    it('merge should add new empty object even when a literal dotted sibling exists', () => {
+      const existing = {
+        ...makeConfig(),
+        plugins: { config: { 'theme.dark': true } },
+      } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: {
+          ...makeConfig(),
+          plugins: { config: { 'theme.dark': true, theme: {} } },
+        } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      expect(conflicts).toEqual([
+        { path: 'plugins.config.theme', existingValue: undefined, incomingValue: {}, type: 'added' },
+      ]);
+      const result = resolveConflicts(existing, conflicts, 'merge') as unknown as {
+        plugins: { config: Record<string, unknown> };
+      };
+      expect(result.plugins.config).toEqual({ 'theme.dark': true, theme: {} });
+    });
+
+    it('use-incoming should preserve required child containers when incoming has empty models or routing', () => {
+      const existing = makeConfig();
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: { version: '1.0.0', models: {}, routing: {} } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming');
+      expect(result.models.tiers).toEqual({});
+      expect(Array.isArray(result.routing.rules)).toBe(true);
+    });
+
+    it('use-incoming should remove empty container even when a literal dotted sibling exists', () => {
+      const existing = {
+        ...makeConfig(),
+        plugins: { config: { theme: {}, 'theme.dark': true } },
+      } as unknown as SquadConfig;
+      const incoming: IncomingBundle = {
+        version: '0.6.0',
+        config: {
+          ...makeConfig(),
+          plugins: { config: { 'theme.dark': true } },
+        } as unknown as Partial<SquadConfig>,
+      };
+      const conflicts = detectConflicts(existing, incoming);
+      expect(conflicts).toEqual([
+        { path: 'plugins.config.theme', existingValue: {}, incomingValue: undefined, type: 'removed' },
+      ]);
+      const result = resolveConflicts(existing, conflicts, 'use-incoming') as unknown as {
+        plugins: { config: Record<string, unknown> };
+      };
+      expect(result.plugins.config).toEqual({ 'theme.dark': true });
+    });
   });
 
   describe('generateConflictReport', () => {
