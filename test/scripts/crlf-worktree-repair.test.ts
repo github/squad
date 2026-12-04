@@ -13,8 +13,8 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { join, resolve } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { checkWorktreeEol } from '@bradygaster/squad-cli/commands/doctor';
 import { listContentModified, listWorktreeCrlf } from '../../scripts/check-shebang-eol.mjs';
@@ -22,13 +22,31 @@ import { repair } from '../../scripts/fix-crlf-worktree.mjs';
 
 const SHEBANG_SCRIPT = '#!/usr/bin/env node\nconsole.log("hi");\n';
 const CLI_ENTRY = join(process.cwd(), 'packages/squad-cli/dist/cli-entry.js');
+const npmLauncher = process.env['SQUAD_TEST_CRLF_NPM_BIN'];
+const standaloneDir = process.env['SQUAD_TEST_CRLF_STANDALONE_DIR'];
+const standaloneLaunchers = process.platform === 'win32' ? ['squad.exe', 'squad.cmd', 'squad.ps1'] : ['squad'];
 
 const created: string[] = [];
 
+function isolateGitEnvironment(): void {
+  for (const name of Object.keys(process.env)) {
+    if (/^(?:GIT_|SQUAD_STANDALONE_HOME$)/i.test(name)) vi.stubEnv(name, undefined);
+  }
+  vi.stubEnv('GIT_CONFIG_GLOBAL', process.platform === 'win32' ? 'NUL' : '/dev/null');
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+}
+
+// The in-process Doctor and repair helpers also launch Git.
+beforeEach(isolateGitEnvironment);
+
 afterEach(() => {
-  while (created.length > 0) {
-    const dir = created.pop();
-    if (dir) rmSync(dir, { recursive: true, force: true });
+  try {
+    while (created.length > 0) {
+      const dir = created.pop();
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  } finally {
+    vi.unstubAllEnvs();
   }
 });
 
@@ -40,10 +58,10 @@ afterEach(() => {
 function makeRepo(files: Record<string, string> = { 'tool.mjs': SHEBANG_SCRIPT }): string {
   const dir = mkdtempSync(join(tmpdir(), 'crlf-worktree-'));
   created.push(dir);
-  execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
-  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
-  execFileSync('git', ['config', 'core.autocrlf', 'false'], { cwd: dir });
+  execFileSync('git', ['init', '-q', '--template='], { cwd: dir });
+  execFileSync('git', ['config', '--local', 'user.email', 'test@example.com'], { cwd: dir });
+  execFileSync('git', ['config', '--local', 'user.name', 'Test'], { cwd: dir });
+  execFileSync('git', ['config', '--local', 'core.autocrlf', 'false'], { cwd: dir });
 
   writeFileSync(join(dir, '.gitattributes'), '*.mjs text eol=lf\n');
   for (const [name, content] of Object.entries(files)) {
@@ -113,8 +131,7 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     expect(result?.message).not.toContain('--eol "*.mjs"');
   });
 
-  it('gives read-only recovery guidance through the Doctor CLI', () => {
-    const dir = makeRepo();
+  function verifyDoctorRecovery(dir: string, launcher: string, launcherArgs: string[] = []): void {
     mkdirSync(join(dir, '.squad'));
     const file = join(dir, 'tool.mjs');
     const staged = SHEBANG_SCRIPT + 'console.log("staged");\n';
@@ -126,15 +143,18 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     expect(eolOf(dir, 'tool.mjs')).toContain('w/mixed');
     expect(indexContents()).toBe(staged);
 
-    const env = { ...process.env };
-    delete env['SQUAD_STANDALONE_HOME'];
-    const result = spawnSync(process.execPath, [CLI_ENTRY, 'doctor'], {
+    const options = {
       cwd: dir,
-      env,
-      encoding: 'utf8',
+      encoding: 'utf8' as const,
       timeout: 30_000,
       windowsHide: true,
-    });
+    };
+    const result = process.platform === 'win32' && /\.(?:cmd|ps1)$/i.test(launcher)
+      ? spawnSync('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+          `& '${launcher.replace(/'/g, "''")}' doctor; exit $LASTEXITCODE`,
+        ], options)
+      : spawnSync(launcher, [...launcherArgs, 'doctor'], options);
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr || result.stdout).toBe(1);
     const diagnostic = result.stdout.split('\n').find(line => line.includes('working tree line endings'));
@@ -143,7 +163,7 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     expect(diagnostic).toContain("'git ls-files --eol'");
     expect(diagnostic).toContain('w/crlf or w/mixed');
     expect(diagnostic).toContain('line endings to LF, and save without staging it');
-    expect(diagnostic).toContain('verify the line endings on disk');
+    expect(diagnostic).toContain("Re-run 'squad doctor' to verify the line endings on disk");
     expect(diagnostic).not.toMatch(/npm run fix:crlf|git checkout|git add/);
     expect(indexContents()).toBe(staged);
     expect(readFileSync(file, 'utf8')).toBe(working);
@@ -155,7 +175,51 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
     expect(checkWorktreeEol(dir)?.status).toBe('pass');
     expect(indexContents()).toBe(staged);
     expect(readFileSync(file, 'utf8')).toBe(staged + 'console.log("unstaged");\n');
+  }
+
+  it('keeps the Doctor fixture and repair away from inherited Git paths', () => {
+    const canary = makeRepo();
+    const gitDir = join(canary, '.git');
+    const config = join(gitDir, 'config');
+    const index = join(gitDir, 'index');
+    const canaryFile = join(canary, 'tool.mjs');
+    const files = [config, index, canaryFile];
+    crlfOnDisk(canary, 'tool.mjs');
+    const before = files.map(file => readFileSync(file));
+
+    vi.stubEnv('GIT_DIR', gitDir);
+    vi.stubEnv('GIT_WORK_TREE', canary);
+    vi.stubEnv('GIT_INDEX_FILE', index);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+    isolateGitEnvironment();
+
+    verifyDoctorRecovery(makeRepo(), process.execPath, [CLI_ENTRY]);
+    const repairDir = makeRepo();
+    crlfOnDisk(repairDir, 'tool.mjs');
+    expect(repair(repairDir).repaired).toEqual(['tool.mjs']);
+    expect(files.map(file => readFileSync(file))).toEqual(before);
   }, 35_000);
+
+  it('gives the same recovery advice in a Squad checkout fixture', () => {
+    const dir = makeRepo();
+    mkdirSync(join(dir, 'scripts'));
+    writeFileSync(join(dir, 'scripts', 'fix-crlf-worktree.mjs'), SHEBANG_SCRIPT);
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({
+      name: '@bradygaster/squad',
+      scripts: { 'fix:crlf': 'node scripts/fix-crlf-worktree.mjs' },
+    }));
+    verifyDoctorRecovery(dir, process.execPath, [CLI_ENTRY]);
+  }, 35_000);
+
+  it.skipIf(!npmLauncher)('gives recovery guidance through the npm-global launcher', () => {
+    verifyDoctorRecovery(makeRepo(), resolve(npmLauncher!));
+  }, 35_000);
+
+  it.skipIf(!standaloneDir).each(standaloneLaunchers)(
+    'gives recovery guidance through the standalone %s launcher',
+    launcher => verifyDoctorRecovery(makeRepo(), resolve(standaloneDir!, launcher)),
+    35_000,
+  );
 
   it('names a CRLF path containing spaces', () => {
     // Same delimiter-sensitive record parsing as listWorktreeCrlf, but a
@@ -192,9 +256,9 @@ describe('#1793 doctor check — checkWorktreeEol', () => {
   it('is not applicable when the repo pins nothing to eol=lf', () => {
     const dir = mkdtempSync(join(tmpdir(), 'crlf-nopin-'));
     created.push(dir);
-    execFileSync('git', ['init', '-q'], { cwd: dir });
-    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
-    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+    execFileSync('git', ['init', '-q', '--template='], { cwd: dir });
+    execFileSync('git', ['config', '--local', 'user.email', 'test@example.com'], { cwd: dir });
+    execFileSync('git', ['config', '--local', 'user.name', 'Test'], { cwd: dir });
     writeFileSync(join(dir, 'notes.txt'), 'a\n');
     execFileSync('git', ['add', '--', 'notes.txt'], { cwd: dir });
     execFileSync('git', ['commit', '-qm', 'init'], { cwd: dir });

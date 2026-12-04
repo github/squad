@@ -953,7 +953,7 @@ export function checkWorktreeEol(cwd: string): DoctorCheck | undefined {
         `Run 'git ls-files --eol' and look for eol=lf in the attr/ field and w/crlf or w/mixed. ` +
         `For each affected file, open the working copy in your editor, change its ` +
         `line endings to LF, and save without staging it. Keep your existing edits. ` +
-        `Re-run this doctor check to verify the line endings on disk.`,
+        `Re-run 'squad doctor' to verify the line endings on disk.`,
     };
   }
 

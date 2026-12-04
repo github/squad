@@ -15,7 +15,6 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { verifyDoctorCrlf } from '../scripts/release/verify-doctor-crlf.mjs';
 
 const ENABLED = process.env['SQUAD_RELEASE_PACK_INSTALL'] === '1';
 const EVIDENCE_DIR = process.env['SQUAD_RELEASE_EVIDENCE_DIR'] ?? '';
@@ -52,16 +51,6 @@ describe('release gate: isolated-prefix install of the packed CLI + SDK pair', (
       expect(existsSync(bin), `global bin shim ${bin}`).toBe(true);
       const out = execFileSync(process.execPath, [join(modules, '@bradygaster', 'squad-cli', 'dist', 'cli-entry.js'), '--version'], { env, encoding: 'utf8' });
       expect(out).toContain(expectedVersion);
-      const inheritedGitDir = join(root, 'inherited-git-dir');
-      const inheritedIndex = join(root, 'inherited-index');
-      verifyDoctorCrlf(bin, root, {
-        ...env,
-        GIT_DIR: inheritedGitDir,
-        GIT_WORK_TREE: root,
-        GIT_INDEX_FILE: inheritedIndex,
-      });
-      expect(existsSync(inheritedGitDir), 'Doctor smoke must ignore the inherited Git directory').toBe(false);
-      expect(existsSync(inheritedIndex), 'Doctor smoke must ignore the inherited Git index').toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     }
