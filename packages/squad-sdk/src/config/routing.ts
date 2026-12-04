@@ -22,6 +22,13 @@ export interface CompiledRouter {
   
   /** Fallback agent if no match */
   fallbackAgent?: string;
+
+  /**
+   * Additional roster agents eligible for explicit mentions, even without a work-type rule.
+   * Names are matched case-insensitively with an optional leading `@`.
+   * Rule owners remain eligible; `@coordinator` never overrides normal routing.
+   */
+  knownAgents?: readonly string[];
   
   /** Governance settings */
   governance?: {
@@ -138,9 +145,13 @@ export function parseRoutingMarkdown(content: string): RoutingConfig {
  * based on specificity. More specific patterns get higher priority.
  * 
  * @param config - Routing configuration to compile
+ * @param options - Optional roster for explicit mentions; names are copied, lowercased, and stripped of a leading `@`
  * @returns Compiled router with regex patterns
  */
-export function compileRoutingRules(config: RoutingConfig): CompiledRouter {
+export function compileRoutingRules(
+  config: RoutingConfig,
+  options?: { knownAgents?: readonly string[] },
+): CompiledRouter {
   const workTypeRules: CompiledWorkTypeRule[] = [];
   
   for (const rule of config.rules) {
@@ -166,7 +177,10 @@ export function compileRoutingRules(config: RoutingConfig): CompiledRouter {
   return {
     workTypeRules,
     issueRules,
-    governance: config.governance
+    governance: config.governance,
+    ...(options?.knownAgents !== undefined
+      ? { knownAgents: options.knownAgents.map(name => name.replace(/^@/, '').toLowerCase()) }
+      : {}),
   };
 }
 
@@ -185,7 +199,10 @@ export function matchRoute(message: string, router: CompiledRouter): RoutingMatc
   if (explicitMention) {
     const agentName = explicitMention[1]!;
     // Verify the mentioned agent is a known team member (not @coordinator)
-    const allKnownAgents = router.workTypeRules.flatMap(r => r.agents.map(a => a.replace(/^@/, '').toLowerCase()));
+    const allKnownAgents = [
+      ...router.workTypeRules.flatMap(r => r.agents),
+      ...(router.knownAgents ?? []),
+    ].map(name => name.replace(/^@/, '').toLowerCase());
     if (allKnownAgents.includes(agentName) && agentName !== 'coordinator') {
       return {
         agents: [`@${agentName}`],

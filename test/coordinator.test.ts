@@ -220,6 +220,41 @@ describe('SquadCoordinator', () => {
   });
 
   describe('handleMessage — spawning with fanOutDeps', () => {
+    it.each(['@BETA', { name: '@BETA', role: 'developer' }])(
+      'routes and spawns a roster-only agent from config entry %j',
+      async (entry) => {
+        const deps = makeFanOutDeps();
+        const config = makeConfig({
+          agents: ['alpha', entry, null, 42, true, {}, { name: 7 }, ['ignored']],
+          routing: {
+            ...DEFAULT_CONFIG.routing,
+            rules: [{ workType: 'feature-dev', agents: ['@alpha'] }],
+          },
+        });
+        const coord = new SquadCoordinator({ config, fanOutDeps: deps });
+
+        const result = await coord.handleMessage('@beta implement feature dev', makeContext({ config }));
+
+        expect(coord.getRouter().knownAgents).toEqual(['alpha', 'beta']);
+        expect(result.strategy).toBe('single');
+        expect(result.routing?.agents).toEqual(['@beta']);
+        expect(result.routing?.confidence).toBe('high');
+        expect(deps.compileCharter).toHaveBeenCalledWith('beta');
+        expect(result.spawnResults).toEqual([expect.objectContaining({ agentName: 'beta', status: 'success' })]);
+      },
+    );
+
+    it.each([undefined, null, 'beta', { name: 'beta' }])(
+      'ignores a non-array config roster %j',
+      async (agents) => {
+        const coord = new SquadCoordinator({ config: makeConfig({ agents }) });
+
+        const result = await coord.handleMessage('@beta implement feature dev', makeContext());
+
+        expect(result.routing?.agents).toEqual(['fenster']);
+      },
+    );
+
     it('spawns single agent when route matches one agent', async () => {
       const deps = makeFanOutDeps();
       const coord = new SquadCoordinator({

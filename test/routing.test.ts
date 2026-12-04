@@ -115,6 +115,15 @@ Some other content
 });
 
 describe('compileRoutingRules', () => {
+  it('copies and normalizes the optional roster', () => {
+    const knownAgents = ['@Alpha', 'BETA'];
+    const router = compileRoutingRules({ rules: [] }, { knownAgents });
+
+    expect(router.knownAgents).toEqual(['alpha', 'beta']);
+    knownAgents.push('gamma');
+    expect(router.knownAgents).toEqual(['alpha', 'beta']);
+  });
+
   it('compiles rules with regex patterns', () => {
     const config: RoutingConfig = {
       rules: [
@@ -285,6 +294,48 @@ describe('matchRoute', () => {
     
     // Should match more specific rule first
     expect(match.agents).toContain('Security');
+  });
+});
+
+describe('matchRoute with a configured roster', () => {
+  const config: RoutingConfig = {
+    rules: [{ workType: 'feature-dev', agents: ['@alpha'] }],
+  };
+  const router = compileRoutingRules(config, { knownAgents: ['@Alpha', 'BETA', '@Coordinator'] });
+
+  it('routes to a roster agent without a work-type rule before matching keywords', () => {
+    expect(matchRoute('@BeTa implement feature dev', router)).toEqual({
+      agents: ['@beta'],
+      confidence: 'high',
+      reason: 'Explicit agent mention: @beta',
+    });
+  });
+
+  it('normalizes and unions injected roster entries with rule owners', () => {
+    const injectedRouter = { ...compileRoutingRules(config), knownAgents: ['@BETA'] as const };
+
+    expect(matchRoute('@beta implement feature dev', injectedRouter).agents).toEqual(['@beta']);
+    expect(matchRoute('@alpha implement feature dev', injectedRouter).agents).toEqual(['@alpha']);
+  });
+
+  it.each(['@zeta', '@coordinator'])('preserves keyword matching and fallback for %s', (mention) => {
+    const legacyRouter = compileRoutingRules(config);
+
+    for (const message of [`${mention} implement feature dev`, `${mention} unrelated request`]) {
+      expect(matchRoute(message, router)).toEqual(matchRoute(message, legacyRouter));
+    }
+  });
+
+  it('preserves results when the optional roster is omitted or empty', () => {
+    const legacyRouter = { workTypeRules: compileRoutingRules(config).workTypeRules };
+    const compiledRouter = compileRoutingRules(config);
+    const emptyRosterRouter = compileRoutingRules(config, { knownAgents: [] });
+
+    for (const message of ['@alpha implement feature dev', '@beta implement feature dev', 'unrelated request']) {
+      const expected = JSON.stringify(matchRoute(message, legacyRouter));
+      expect(JSON.stringify(matchRoute(message, compiledRouter))).toBe(expected);
+      expect(JSON.stringify(matchRoute(message, emptyRosterRouter))).toBe(expected);
+    }
   });
 });
 

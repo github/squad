@@ -258,7 +258,18 @@ export class SquadCoordinator {
       governance: (config.routing as any)?.governance,
     };
 
-    return compileRoutingRules(routingConfig);
+    const knownAgents = Array.isArray(config.agents)
+      ? config.agents.flatMap((agent: unknown) => {
+        if (typeof agent === 'string') return [agent];
+        if (typeof agent === 'object' && agent !== null && !Array.isArray(agent)
+          && 'name' in agent && typeof agent.name === 'string') {
+          return [agent.name];
+        }
+        return [];
+      })
+      : [];
+
+    return compileRoutingRules(routingConfig, { knownAgents });
   }
 
   private async emit(
