@@ -56,7 +56,8 @@ continue reading `registry.json` directly.
 
 - **Uniqueness:** Canonical IDs use lowercase alphanumeric segments separated
   by single hyphens. IDs and case-folded display names are unique within one
-  registry. Producers reject collisions rather than adding suffixes.
+  registry. Producers reject collisions rather than adding suffixes. Multiple
+  members may share the same role.
 - **Rename or recast:** The producer must supply the existing stable ID
   explicitly; it never discovers identity from display name, role, roster,
   label, path, or other incidental data. Preserve `created_at` and immutable
