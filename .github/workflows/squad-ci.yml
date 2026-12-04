@@ -192,21 +192,11 @@ jobs:
       - name: Lint source and tests
         run: npm run lint:eslint
       - name: Build Doctor launcher test fixtures
-        run: |
-          set -euo pipefail
-          fixtures=$(mktemp -d "${RUNNER_TEMP}/squad-doctor-launchers.XXXXXX")
-          npm pack --ignore-scripts --workspace packages/squad-sdk --workspace packages/squad-cli --pack-destination "$fixtures"
-          npm install --global --prefix "$fixtures/npm" --ignore-scripts --omit=optional --no-audit --no-fund "$fixtures"/bradygaster-squad-*.tgz
-          node scripts/build-standalone.mjs --out-dir "$fixtures/standalone"
-          bundle="$fixtures/standalone/squad-$(node -p 'process.platform + "-" + process.arch')"
-          test -x "$fixtures/npm/bin/squad"
-          test -x "$bundle/squad"
-          {
-            printf 'SQUAD_TEST_CRLF_NPM_BIN=%s\n' "$fixtures/npm/bin/squad"
-            printf 'SQUAD_TEST_CRLF_STANDALONE_DIR=%s\n' "$bundle"
-          } >> "$GITHUB_ENV"
+        run: npm exec --call 'node test/helpers/prepare-doctor-launchers.mjs'
       - name: Run tests
         run: npm test
+        env:
+          SQUAD_TEST_CRLF_REQUIRE_LAUNCHERS: '1'
 
   # Skip labels: skip-changelog, skip-exports-check, skip-samples-ci,
   # skip-workspace-check, skip-version-check, skip-export-smoke, large-deletion-approved

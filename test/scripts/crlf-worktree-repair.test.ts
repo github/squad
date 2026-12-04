@@ -28,6 +28,10 @@ const standaloneLaunchers = process.platform === 'win32' ? ['squad.exe', 'squad.
 const EMPTY_GIT_CONFIG = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const DOCTOR_RECOVERY_TIMEOUT_MS = 65_000;
 
+if (process.env['SQUAD_TEST_CRLF_REQUIRE_LAUNCHERS'] === '1' && (!npmLauncher || !standaloneDir)) {
+  throw new Error('Doctor launcher tests require both the npm-global command and standalone bundle.');
+}
+
 const created: string[] = [];
 
 function isolateGitEnvironment(): void {
