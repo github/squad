@@ -98,7 +98,7 @@ jobs:
           if ($head -ne $env:SOURCE_SHA) { throw "checkout HEAD $head != requested $env:SOURCE_SHA" }
           New-Item -ItemType Directory -Force -Path $env:EVIDENCE_DIR | Out-Null
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 #v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce #v6
         with:
           node-version: '22.23.4'
 
@@ -159,7 +159,7 @@ jobs:
           echo "Verifying $SOURCE_SHA (tree $(git rev-parse 'HEAD^{tree}'))"
           mkdir -p "$EVIDENCE_DIR"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 #v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce #v6
         with:
           node-version: '22.23.4'
 
