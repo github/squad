@@ -335,6 +335,7 @@ export function resolveDecisionInboxDir(
   squadRoot: string,
   storage: Pick<StorageProvider, 'existsSync' | 'readSync' | 'listSync' | 'isDirectorySync'>,
   env: NodeJS.ProcessEnv = process.env,
+  projectRoot: string = path.dirname(squadRoot),
 ): string {
   const activeDir = path.join(squadRoot, 'workstreams', 'active');
   const inboxFor = (slug: string) => path.join(activeDir, slug, 'decisions', 'inbox');
@@ -344,7 +345,7 @@ export function resolveDecisionInboxDir(
   const fromEnv = env['SQUAD_WORKSTREAM']?.trim();
   if (isActive(fromEnv)) return inboxFor(fromEnv);
 
-  const activationFile = path.join(path.dirname(squadRoot), '.squad-workstream');
+  const activationFile = path.join(projectRoot, '.squad-workstream');
   if (storage.existsSync(activationFile)) {
     const fromFile = (storage.readSync(activationFile) ?? '').split(/\r?\n/)[0]?.trim();
     if (isActive(fromFile)) return inboxFor(fromFile);
@@ -624,7 +625,12 @@ export class ToolRegistry {
         try {
           // Workstream layout lives in the working tree, so probe it with the plain FS
           // provider even when decisions themselves go to an orphan/two-layer backend.
-          const inboxDir = resolveDecisionInboxDir(this.squadRoot, new FSStorageProvider());
+          const inboxDir = resolveDecisionInboxDir(
+            this.squadRoot,
+            new FSStorageProvider(),
+            process.env,
+            path.dirname(path.resolve(this.upstreamDir)),
+          );
           const inboxRel = path.relative(this.squadRoot, inboxDir).split(path.sep).join('/');
 
           const decisionId = randomUUID();

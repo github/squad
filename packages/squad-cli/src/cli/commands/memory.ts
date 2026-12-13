@@ -8,6 +8,7 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 import { SquadError } from '../core/errors.js';
+import { resolveEffectiveSquadState, resolveStateDir } from '../core/effective-squad-dir.js';
 
 const REAL_COPILOT_UNAVAILABLE_REASON =
   'Real Copilot Memory API unavailable: no concrete callable API was found in installed @github/copilot SDK/tooling. Squad will not fake provider=copilot; use hostInjectedCopilotAdapter only when a host supplies a client.';
@@ -168,7 +169,8 @@ export function openGovernedMemoryStore(context: SquadStateContext | null, start
   if (!context) {
     throw new SquadError(`No .squad directory found from ${startDir}. Run \`squad init\` first, or pass --team-root.`);
   }
-  return new LocalMemoryStore(context.storage, context.paths.teamSquadDir, { rootKind: 'squad' });
+  const { stateDir, storage } = resolveEffectiveSquadState(context);
+  return new LocalMemoryStore(storage, stateDir, { rootKind: 'squad' });
 }
 
 export async function runMemoryCommand(startDir: string, args: string[]): Promise<void> {
@@ -195,7 +197,7 @@ export async function runMemoryCommand(startDir: string, args: string[]): Promis
     command: operation,
     startDir,
     projectRoot: context?.paths.projectDir,
-    squadDir: context?.paths.teamSquadDir,
+    squadDir: context ? resolveStateDir(context.paths.teamSquadDir) : undefined,
     backend: context?.backend.name,
   });
 

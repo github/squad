@@ -9,8 +9,12 @@
 
 import { detectSquadDir, type SquadDirInfo } from './detect-squad-dir.js';
 import {
+  FSStorageProvider,
+  StateBackendStorageAdapter,
   loadDirConfig,
   resolveExternalStateDir,
+  type SquadStateContext,
+  type StorageProvider,
 } from '@bradygaster/squad-sdk';
 import { resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
 
@@ -58,4 +62,30 @@ export function effectiveSquadDir(dest: string): EffectiveSquadDirs {
     stateDir: resolveStateDir(teamSquadDir),
     backendConfigDir: teamSquadDir,
   };
+}
+
+export interface EffectiveSquadState {
+  /** Effective team state directory (external dir when `stateLocation: 'external'`, otherwise `context.paths.teamSquadDir`). */
+  stateDir: string;
+  /** Storage provider rooted at `stateDir` (reuses `context.storage` when unchanged). */
+  storage: StorageProvider;
+}
+
+/**
+ * Resolve the effective state directory and matching StorageProvider for a
+ * {@link SquadStateContext}.
+ *
+ * Keeps `resolveSquadPaths()` / `resolveSquadState()` backwards-compatible while
+ * ensuring runtime state tools (`squad_state` MCP bridge, `squad memory`) follow
+ * `stateLocation: 'external'` after `squad externalize`.
+ */
+export function resolveEffectiveSquadState(context: SquadStateContext): EffectiveSquadState {
+  const stateDir = resolveStateDir(context.paths.teamSquadDir);
+  if (stateDir === context.paths.teamSquadDir) {
+    return { stateDir, storage: context.storage };
+  }
+  const storage: StorageProvider = context.backend.name === 'local'
+    ? new FSStorageProvider(stateDir)
+    : new StateBackendStorageAdapter(context.backend, stateDir);
+  return { stateDir, storage };
 }
