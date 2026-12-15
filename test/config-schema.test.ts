@@ -132,6 +132,123 @@ describe('Configuration Schema', () => {
     });
   });
 
+  describe('validateConfig nested fields (#2611)', () => {
+    const full = {
+      version: '1',
+      team: { name: 't', description: 'd', projectContext: 'p', issueSource: { repo: 'o/r', filters: ['bug'] } },
+      routing: {
+        rules: [{ pattern: 'x', agents: ['a'], tier: 'full', priority: 1 }],
+        defaultAgent: 'a',
+        fallbackBehavior: 'ask',
+      },
+      models: {
+        default: 'm',
+        defaultTier: 'fast',
+        defaultReasoningEffort: 'high',
+        defaultContextTier: 'default',
+        tiers: { fast: ['m'] },
+        agentOverrides: { a: 'm' },
+        agentReasoningEffortOverrides: { a: 'high' },
+        agentContextTierOverrides: { a: 'default' },
+        taskTypeMapping: { docs: 'fast' },
+        costPolicy: { maxCategory: 'versatile' },
+      },
+      agents: [
+        { name: 'a', role: 'r', displayName: 'A', charter: 'c', model: 'm', reasoningEffort: 'high', contextTier: 'default', tools: ['t'], status: 'active' },
+      ],
+      hooks: { allowedWritePaths: ['src/**'], blockedCommands: ['rm'], maxAskUserPerSession: 3, scrubPii: true, reviewerLockout: true },
+      ceremonies: [{ name: 'retro', schedule: 'weekly', participants: ['a'], agenda: 'x', enabled: true }],
+      plugins: { enabled: ['p'], config: { p: 1 } },
+    };
+
+    /** Copy of `full` with the value at a dotted path replaced (undefined reads as missing). */
+    const withValue = (dotted: string, value: unknown): unknown => {
+      const copy = structuredClone(full);
+      const keys = dotted.split('.');
+      const last = keys.pop()!;
+      let node = copy as unknown as Record<string, unknown>;
+      for (const key of keys) node = node[key] as Record<string, unknown>;
+      node[last] = value;
+      return copy;
+    };
+
+    it('accepts every supported field, and optional fields left undefined', () => {
+      expect(validateConfig(full)).toBe(true);
+      expect(validateConfig({ ...full, hooks: undefined, ceremonies: undefined, plugins: undefined })).toBe(true);
+      expect(validateConfig(withValue('agents.0.status', undefined))).toBe(true);
+      expect(validateConfig(withValue('models.costPolicy', {}))).toBe(true);
+    });
+
+    it('rejects the example from the issue', () => {
+      expect(
+        validateConfig({ version: '1', team: { name: 't' }, routing: { rules: [null] }, agents: [null], models: { default: 'model' } }),
+      ).toBe(false);
+    });
+
+    it.each<[string, unknown]>([
+      // Missing required fields
+      ['routing.rules.0.pattern', undefined],
+      ['routing.rules.0.agents', undefined],
+      ['models.defaultTier', undefined],
+      ['models.tiers', undefined],
+      ['agents.0.name', undefined],
+      ['agents.0.role', undefined],
+      ['team.issueSource.repo', undefined],
+      ['ceremonies.0.name', undefined],
+      ['plugins.enabled', undefined],
+      // Invalid nested entries
+      ['routing.rules.0', null],
+      ['routing.rules.0.agents', [1]],
+      ['agents.0', null],
+      ['agents', new Array(1)], // an empty slot, which `every` alone skips
+      ['agents.0.tools', [null]],
+      ['models.tiers', []],
+      ['models.tiers.fast', 'm'],
+      ['models.tiers.fast', [1]],
+      ['models.agentOverrides.a', 1],
+      ['ceremonies.0', null],
+      ['ceremonies.0.participants', [1]],
+      ['plugins.enabled', [1]],
+      ['team.issueSource.filters', [1]],
+      // Invalid enum values
+      ['routing.rules.0.tier', 'huge'],
+      ['routing.fallbackBehavior', 'panic'],
+      ['models.defaultTier', 'huge'],
+      ['models.costPolicy.maxCategory', 'huge'],
+      ['agents.0.status', 'asleep'],
+      // Wrong optional-field types
+      ['team.description', 1],
+      ['team.projectContext', 1],
+      ['team.issueSource', 'o/r'],
+      ['routing.defaultAgent', 1],
+      ['routing.rules.0.priority', '1'],
+      ['models.defaultReasoningEffort', 1],
+      ['models.defaultContextTier', 1],
+      ['models.agentReasoningEffortOverrides', 'x'],
+      ['models.agentContextTierOverrides', null],
+      ['models.taskTypeMapping', []],
+      ['models.costPolicy', 'x'],
+      ['agents.0.displayName', 1],
+      ['agents.0.charter', 1],
+      ['agents.0.model', 1],
+      ['agents.0.reasoningEffort', 1],
+      ['agents.0.contextTier', 1],
+      ['hooks', null],
+      ['hooks.allowedWritePaths', 'src'],
+      ['hooks.blockedCommands', [1]],
+      ['hooks.maxAskUserPerSession', '3'],
+      ['hooks.scrubPii', 'yes'],
+      ['hooks.reviewerLockout', 1],
+      ['ceremonies', {}],
+      ['ceremonies.0.schedule', 1],
+      ['ceremonies.0.agenda', 1],
+      ['ceremonies.0.enabled', 'yes'],
+      ['plugins.config', 'x'],
+    ])('rejects %s = %j', (dotted, value) => {
+      expect(validateConfig(withValue(dotted, value))).toBe(false);
+    });
+  });
+
   describe('Type constraints', () => {
     it('should enforce agent status enum', () => {
       const agent: AgentConfig = {
