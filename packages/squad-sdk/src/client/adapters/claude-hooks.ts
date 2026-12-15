@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseCharterMarkdown } from '../../agents/charter-compiler.js';
 import { CLAUDE_AGENTS_DIR, readRouting } from './claude-members.js';
-import { effectiveLocked, lockoutsFor, readLockouts, type LockoutRecord } from './lockout.js';
+import { LockoutError, effectiveLocked, lockoutsFor, readLockouts, type LockoutRecord } from './lockout.js';
 import type { ClientContext, McpLaunchSpec, ProjectionFile } from './types.js';
 import { readContained } from './safe-path.js';
 import { squadRepoLauncherScript } from './repo-launcher.js';
@@ -521,11 +521,14 @@ function describeLockout(r: LockoutRecord): string {
   return `${inert(r.subject, 80)} (${inert(r.state, 24)})${scope}: ${who} locked out${reviewer ? ` after ${reviewer}'s REJECT` : ''}${reason}${next}`;
 }
 
-function activeLockouts(teamAbs: string): LockoutRecord[] {
+/** Active lockouts, or a `problem` to report: an unreadable record is unknown state, not an empty one. */
+function activeLockouts(teamAbs: string): { locks: LockoutRecord[]; problem?: string } {
   try {
-    return readLockouts(teamAbs).subjects.filter((r) => effectiveLocked(r).length > 0);
-  } catch {
-    return [];
+    return { locks: readLockouts(teamAbs).subjects.filter((r) => effectiveLocked(r).length > 0) };
+  } catch (err) {
+    // Only Squad's own message: other errors may quote the file's content.
+    const detail = err instanceof LockoutError ? inert(err.message, 200) : 'the lockout record is malformed';
+    return { locks: [], problem: `Squad reviewer lockout state is unknown (advisory): ${detail}. Check it with \`squad lockout status\`.` };
   }
 }
 
@@ -588,11 +591,12 @@ function sessionContext(env: ClaudeHookEnv, now: number): { additionalContext?: 
     }))
     .filter((r) => r.work && r.to.length > 0);
   if (routes.length > 0) lines.push(`Routing (work type, as written → member): ${routes.map((r) => `${JSON.stringify(r.work)} → ${r.to.join(', ')}`).join('; ')}.`);
-  const locks = activeLockouts(env.teamAbs);
+  const { locks, problem } = activeLockouts(env.teamAbs);
+  if (problem) lines.push(problem);
   if (locks.length > 0) lines.push(`Active reviewer lockouts (governance-review §6): ${locks.map(describeLockout).join('; ')}.`);
   const circuit = openCircuit(env.projectAbs, now);
   if (circuit) lines.push(circuit);
-  return { additionalContext: cap(lines.join('\n')) };
+  return { additionalContext: cap(lines.join('\n')), ...(problem ? { systemMessage: problem } : {}) };
 }
 
 /** True when the project's `.claude/settings.json` carries Squad's own hook handlers. */
@@ -623,7 +627,10 @@ export function runClaudeHook(event: string, input: Json, env: ClaudeHookEnv, no
     if (agent !== COORDINATOR) return null;
     const ctx = sessionContext(env, now);
     if (!ctx.additionalContext) return { systemMessage: ctx.systemMessage };
-    return { hookSpecificOutput: { hookEventName: event, additionalContext: ctx.additionalContext } };
+    return {
+      ...(ctx.systemMessage ? { systemMessage: ctx.systemMessage } : {}),
+      hookSpecificOutput: { hookEventName: event, additionalContext: ctx.additionalContext },
+    };
   }
 
   if (event === 'PreToolUse') {
@@ -634,12 +641,9 @@ export function runClaudeHook(event: string, input: Json, env: ClaudeHookEnv, no
     const target = realish(path.resolve(str(input['cwd']) ?? env.root, file));
     const rel = path.relative(realish(env.root), target).split(path.sep).join('/');
     if (!rel || rel === '..' || rel.startsWith('../') || path.isAbsolute(rel)) return null;
-    let hits: LockoutRecord[];
-    try {
-      hits = lockoutsFor(readLockouts(env.teamAbs), agent, rel);
-    } catch {
-      return null;
-    }
+    const { locks, problem } = activeLockouts(env.teamAbs);
+    if (problem) return { systemMessage: problem, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: problem } };
+    const hits = lockoutsFor({ version: 1, subjects: locks }, agent, rel);
     if (hits.length === 0) return null;
     const subjects = hits.map(describeLockout).join('; ');
     const next = ids(hits.map((h) => h.successor));
@@ -671,10 +675,13 @@ export function runClaudeHook(event: string, input: Json, env: ClaudeHookEnv, no
       recipient: COORDINATOR,
       createdAt: new Date(now).toISOString(),
     };
-    const locks = activeLockouts(env.teamAbs).filter((r) => r.successor === member || effectiveLocked(r).includes(member));
-    const review =
-      locks.length > 0 ? ` Lockout state for this member: ${locks.map(describeLockout).join('; ')}.` : '';
+    const { locks: active, problem } = activeLockouts(env.teamAbs);
+    const locks = active.filter((r) => r.successor === member || effectiveLocked(r).includes(member));
+    const review = problem
+      ? ` ${problem}`
+      : locks.length > 0 ? ` Lockout state for this member: ${locks.map(describeLockout).join('; ')}.` : '';
     return {
+      ...(problem ? { systemMessage: problem } : {}),
       hookSpecificOutput: {
         hookEventName: 'PostToolUse',
         additionalContext: cap(
