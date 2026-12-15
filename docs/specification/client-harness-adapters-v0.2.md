@@ -485,6 +485,9 @@ The handlers are:
 
 The hooks are advisory: no handler returns a `permissionDecision` or blocks a
 stop, so they never grant or deny a tool call (governance-review v0.1 §10).
+When the lockout record exists but cannot be read or is malformed, the
+`SessionStart`, `SubagentStart`, `PreToolUse` and `PostToolUse` handlers warn
+that the lockout state is unknown instead of reporting no lockouts.
 A handler that fails or finds hooks turned off prints nothing and exits 0.
 The decisions inbox is read from disk, so a team on a non-local state backend
 gets no Scribe reminder from `Stop`.
