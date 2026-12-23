@@ -10,7 +10,7 @@
  */
 
 import path from 'node:path';
-import { FSStorageProvider } from '@bradygaster/squad-sdk';
+import { FSStorageProvider, readJsonFileForUpdate } from '@bradygaster/squad-sdk';
 import { fatal } from '../core/errors.js';
 
 const storage = new FSStorageProvider();
@@ -20,8 +20,10 @@ const storage = new FSStorageProvider();
  *
  * @param projectDir - Project root (where .squad/ lives or will be created).
  * @param teamRepoPath - Absolute or relative path to the team repo.
+ * @returns The `stateBackend` already persisted in config.json, if any, so the
+ *   follow-up init scaffolds for that backend instead of the default.
  */
-export function writeRemoteConfig(projectDir: string, teamRepoPath: string): void {
+export function writeRemoteConfig(projectDir: string, teamRepoPath: string): { stateBackend?: string } {
   const squadDir = path.join(projectDir, '.squad');
   storage.mkdirSync(squadDir, { recursive: true });
 
@@ -29,14 +31,23 @@ export function writeRemoteConfig(projectDir: string, teamRepoPath: string): voi
   const absoluteTeam = path.resolve(projectDir, teamRepoPath);
   const relativePath = path.relative(projectDir, absoluteTeam);
 
+  // Merge into an existing config so other settings survive; an unparseable
+  // config.json throws JsonFileParseError and is left unchanged (#2637).
+  const configPath = path.join(squadDir, 'config.json');
+  const existing = readJsonFileForUpdate(configPath, 'object', storage) ?? {};
+  // Remote mode resets projectKey, which would orphan externalized state.
+  if (existing['stateLocation'] === 'external') {
+    fatal('State is externalized (stateLocation is "external"). Run "squad internalize" before switching to remote mode.');
+  }
   const config = {
+    ...existing,
     version: 1,
     teamRoot: relativePath,
     projectKey: null,
   };
 
   storage.writeSync(
-    path.join(squadDir, 'config.json'),
+    configPath,
     JSON.stringify(config, null, 2) + '\n',
   );
 
@@ -53,4 +64,7 @@ export function writeRemoteConfig(projectDir: string, teamRepoPath: string): voi
       + ignoreEntry + '\n';
     storage.appendSync(gitignorePath, block);
   }
+
+  const stateBackend = existing['stateBackend'];
+  return typeof stateBackend === 'string' ? { stateBackend } : {};
 }
