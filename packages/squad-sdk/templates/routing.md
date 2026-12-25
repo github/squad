@@ -33,4 +33,4 @@ here only when their agent names also exist in the casting registry.
 5. **Split only independent deliverables.** Do not fan out multiple owners over the same artifact.
 6. **Scribe is decision-only.** Spawn Scribe only when accepted durable decisions require merging.
 7. **Issue-labeled work** — when a `squad:{member}` label is applied to an issue, route to that member. The Lead handles all `squad` (base label) triage.
-8. **Review and escalation** — follow `.squad/governance.md`.
+8. **Review and escalation** — apply `.squad/governance.md` when present; otherwise use the repository review requirements.
