@@ -172,10 +172,12 @@ function spawnForProbe(command: string, args: string[], cwd: string): ChildProce
   ) {
     const comspec = process.env.ComSpec ?? 'cmd.exe';
     const commandLine = [command, ...args].map(quoteWindowsArg).join(' ');
-    return spawn(comspec, ['/d', '/s', '/c', commandLine], {
+    return spawn(comspec, ['/d', '/s', '/c', `"${commandLine}"`], {
       cwd,
       detached: false,
       windowsHide: true,
+      // The line is already quoted for cmd.exe, which doesn't understand the \" that Node would write.
+      windowsVerbatimArguments: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
   }
@@ -187,8 +189,22 @@ function spawnForProbe(command: string, args: string[], cwd: string): ChildProce
   });
 }
 
+/**
+ * Quote a command or argument for cmd.exe and for the batch file that it runs.
+ *
+ * - A plain name such as `npx` stays unquoted. When cmd.exe finds a quoted name on PATH, `%~dp0`
+ *   in that batch file is the current directory, and npx.cmd looks for npm there.
+ * - `"` becomes `""`. With `\"`, cmd.exe would take the rest of the value as unquoted.
+ * - `%` is followed by `%cd:~,%`, which expands to nothing. That keeps cmd.exe from reading
+ *   `%PATH%` as a variable.
+ */
 function quoteWindowsArg(value: string): string {
-  return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`;
+  if (/^[\w@./:\\-]*[\w@./:-]$/.test(value)) return value;
+  const escaped = value
+    .replace(/(\\*)"/g, '$1$1""')
+    .replace(/(\\+)$/, '$1$1')
+    .replace(/%/g, '%%cd:~,%');
+  return `"${escaped}"`;
 }
 
 function writeJson(child: ChildProcessWithoutNullStreams, message: unknown): void {
