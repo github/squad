@@ -5,6 +5,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { resolveSquadState } from '@bradygaster/squad-sdk';
 import { ToolRegistry } from '@bradygaster/squad-sdk/tools';
 import { getPackageVersion } from '../core/version.js';
+import { resolveEffectiveSquadState } from '../core/effective-squad-dir.js';
 import {
   callBackendMcpTool,
   createBackendMcpTools,
@@ -78,9 +79,11 @@ export function createStateMcpToolRegistry(startDir: string): ToolRegistry {
   if (!context) {
     throw new Error(`No .squad directory found from ${startDir}`);
   }
-  // State tools operate on the team root; upstream declarations stay project-local
-  // (`squad upstream add` writes them there, `squad externalize` keeps them there).
-  return new ToolRegistry(context.paths.teamSquadDir, undefined, context.storage, undefined, undefined, undefined, {
+  const { stateDir, storage } = resolveEffectiveSquadState(context);
+  // State tools operate on the effective team state dir (following `stateLocation: 'external'`
+  // after `squad externalize`); upstream declarations stay project-local (`squad upstream add`
+  // writes them there, `squad externalize` keeps them there).
+  return new ToolRegistry(stateDir, undefined, storage, undefined, undefined, undefined, {
     backendName: context.backend.name,
     upstreamDir: context.paths.projectDir,
     runtimeVersion: SERVER_INFO.version,

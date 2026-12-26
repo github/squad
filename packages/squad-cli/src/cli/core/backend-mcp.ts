@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveSquadState } from '@bradygaster/squad-sdk';
+import { resolveStateDir } from './effective-squad-dir.js';
 import {
   ALL_CONTENT_PART_TYPES,
   BACKEND_PROTOCOL_VERSION,
@@ -205,17 +206,21 @@ export function createMcpBackend(
   }
   const context = resolveState(startDir);
   if (!context) throw new Error(`No .squad directory found from ${startDir}`);
+  const effectiveSquadDir = resolveStateDir(context.paths.teamSquadDir);
+  const effectiveContext = effectiveSquadDir === context.paths.teamSquadDir
+    ? context
+    : { ...context, paths: { ...context.paths, teamSquadDir: effectiveSquadDir } };
   // honor the project's configured state backend (git-notes, orphan, ...); the local backend keeps the
   // lock-protected, symlink-guarded file store over the team .squad directory. A configured backend keeps
   // its data outside the working tree, so its locks are machine-local and nothing lands in .squad/backend/
-  const state = context.backend.name === 'local'
+  const state = effectiveContext.backend.name === 'local'
     ? undefined
-    : createStateBackendStore(context.backend, { lockAnchor: context.paths.teamSquadDir });
+    : createStateBackendStore(effectiveContext.backend, { lockAnchor: effectiveContext.paths.teamSquadDir });
   // Turns run in the worktree-aware repository root: a linked worktree without its own .squad resolves to the
   // main checkout's squad directory, but its edits belong in the worktree.
-  const repoRoot = context.repoRoot ?? path.dirname(context.paths.projectDir ?? context.paths.teamSquadDir);
-  const harnesses = harnessesFor(repoRoot, harnessStateDir(context));
-  return createSquadBackend({ kind: 'mcp', squadDir: context.paths.teamSquadDir, state, harnesses });
+  const repoRoot = effectiveContext.repoRoot ?? path.dirname(effectiveContext.paths.projectDir ?? effectiveContext.paths.teamSquadDir);
+  const harnesses = harnessesFor(repoRoot, harnessStateDir(effectiveContext));
+  return createSquadBackend({ kind: 'mcp', squadDir: effectiveContext.paths.teamSquadDir, state, harnesses });
 }
 
 /** Harness ids registered on an in-process backend; `undefined` when the backend is remote and does not expose them. */
