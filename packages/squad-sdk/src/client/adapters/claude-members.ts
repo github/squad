@@ -127,6 +127,28 @@ function memberIds(agentsAbs: string): string[] {
     .sort();
 }
 
+const TRAILING_DISPLAY_PUNCT = new Set(['.', ',', ':', ';']);
+const TRAILING_SENTENCE_PUNCT = new Set(['.', '!', '?', ',', ':', ';']);
+
+function stripTrailingChars(value: string, chars: ReadonlySet<string>): string {
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1]!;
+    if (!chars.has(ch) && !/\s/.test(ch)) break;
+    end--;
+  }
+  return value.slice(0, end).trim();
+}
+
+function normalizeRoleComparison(value: string): string {
+  return stripTrailingChars(value, TRAILING_SENTENCE_PUNCT).toLowerCase();
+}
+
+function ensureSentenceEnding(value: string): string {
+  const last = value[value.length - 1];
+  return last === '.' || last === '!' || last === '?' ? value : `${value}.`;
+}
+
 export function renderClaudeMember(
   id: string,
   charter: string,
@@ -145,8 +167,22 @@ export function renderClaudeMember(
   const role = parsed.identity.role;
   const notes = [...host.rejected];
 
-  const routed = routing.filter((r) => r.routeTo === id).map((r) => r.workType);
-  const summary = parsed.identity.purpose ?? (role ? `${name}, ${role.replace(/[.\s]+$/, '')}.` : `${name}, Squad team member.`);
+  const cleanRole = role ? stripTrailingChars(role, TRAILING_DISPLAY_PUNCT) : undefined;
+  const normalizedRole = cleanRole ? normalizeRoleComparison(cleanRole) : '';
+  const roleKey = normalizedRole !== '' ? normalizedRole : undefined;
+  const nameKey = normalizeRoleComparison(name);
+  const summaryIncludesRole = parsed.identity.purpose === undefined && roleKey !== undefined;
+  const routed = routing
+    .filter((r) => r.routeTo === id)
+    .map((r) => r.workType)
+    .filter((workType) => !summaryIncludesRole || normalizeRoleComparison(workType) !== roleKey);
+  const summary =
+    parsed.identity.purpose ??
+    (cleanRole
+      ? nameKey === roleKey
+        ? ensureSentenceEnding(cleanRole)
+        : `${name}, ${ensureSentenceEnding(cleanRole)}`
+      : `${name}, Squad team member.`);
   const description = oneLine(
     `${summary}${routed.length > 0 ? ` Owns: ${routed.join('; ')}.` : ''} Spawned by the Squad coordinator.`,
   );
