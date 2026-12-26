@@ -59,6 +59,8 @@ on:
       - 'package-lock.json'
       - 'packages/*/package.json'
       - 'packages/squad-sdk/src/platform/comms-teams.ts'
+      - 'packages/squad-cli/src/cli/core/mcp-probe.ts'
+      - 'test/mcp-probe.test.ts'
       - 'CHANGELOG.md'
       - 'docs/src/content/docs/whatsnew.md'
       - '.gitattributes'
@@ -111,7 +113,7 @@ jobs:
         run: npm run build
 
       - name: Run Windows platform suite with JSON report
-        run: npx vitest run test/mcp-root-write.test.ts test/memory-providers.test.ts test/storage-provider.test.ts --reporter=default --reporter=json --outputFile="$env:EVIDENCE_DIR\vitest-report.json"
+        run: npx vitest run test/mcp-root-write.test.ts test/memory-providers.test.ts test/storage-provider.test.ts test/mcp-probe.test.ts --reporter=default --reporter=json --outputFile="$env:EVIDENCE_DIR\vitest-report.json"
 
       - name: Require the Windows-only test to execute
         if: always()

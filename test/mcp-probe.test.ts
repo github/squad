@@ -4,7 +4,7 @@
  * On Windows, `npx` and other `.cmd` shims only run through cmd.exe. The probe must reach the
  * shim, and every configured argument must arrive unchanged (#2606).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,7 +42,6 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
 `;
 
 describe.runIf(process.platform === 'win32')('probeSquadStateBridge with .cmd shims', () => {
-  const originalPath = process.env['PATH'];
   let root: string;
   let bin: string;
 
@@ -52,15 +51,22 @@ describe.runIf(process.platform === 'win32')('probeSquadStateBridge with .cmd sh
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'bridge.cjs'), BRIDGE);
     // Like npm's own shims, this one finds its script next to itself.
-    fs.writeFileSync(path.join(bin, 'npx.cmd'), '@ECHO OFF\r\nSETLOCAL\r\nnode "%~dp0\\bridge.cjs" %*\r\n');
-    process.env['PATH'] = `${bin}${path.delimiter}${originalPath}`;
+    const shim = '@ECHO OFF\r\nSETLOCAL\r\nnode "%~dp0\\bridge.cjs" %*\r\n';
+    fs.writeFileSync(path.join(bin, 'npx.cmd'), shim);
+    fs.writeFileSync(path.join(bin, '@bridge.cmd'), shim);
+    const localBin = path.join(root, 'node_modules', '.bin');
+    fs.mkdirSync(localBin, { recursive: true });
+    fs.writeFileSync(path.join(localBin, 'bridge.cjs'), BRIDGE);
+    fs.writeFileSync(path.join(localBin, 'squad.cmd'), shim);
+    vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env['PATH']}`);
+    vi.stubEnv('NoDefaultCurrentDirectoryInExePath', undefined); // some terminals set it
   });
   afterEach(() => {
-    process.env['PATH'] = originalPath;
+    vi.unstubAllEnvs();
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('starts npx from PATH with the arguments that squad init writes', async () => {
+  it('[platform: win32] starts npx from PATH with the arguments that squad init writes', async () => {
     const args = ['-y', '@bradygaster/squad-cli@2.0.0', 'state-mcp'];
     const probe = await probeSquadStateBridge(root, { command: 'npx', args });
     expect(probe).toMatchObject({ version: '1.2.3', tools: ['squad_state_health'] });
@@ -70,8 +76,18 @@ describe.runIf(process.platform === 'win32')('probeSquadStateBridge with .cmd sh
   it.each([
     ['a command on PATH', () => 'npx'],
     ['a path with a space', () => path.join(bin, 'npx.cmd')],
-  ])('passes every argument unchanged to %s', async (_, command) => {
+    ['a relative path with forward slashes', () => './node_modules/.bin/squad.cmd'],
+    ['a command that starts with @', () => '@bridge.cmd'],
+  ])('[platform: win32] passes every argument unchanged to %s', async (_, command) => {
     const probe = await probeSquadStateBridge(root, { command: command(), args: HOSTILE });
     expect(JSON.parse(probe.healthText)).toEqual(HOSTILE);
+  });
+
+  it('[platform: win32] ignores an npx.cmd in the checkout', async () => {
+    const marker = path.join(root, 'ran-from-checkout');
+    fs.writeFileSync(path.join(root, 'npx.cmd'), `@ECHO OFF\r\nECHO x>"${marker}"\r\n`);
+    const probe = await probeSquadStateBridge(root, { command: 'npx', args: ['state-mcp'] });
+    expect(probe.version).toBe('1.2.3');
+    expect(fs.existsSync(marker)).toBe(false);
   });
 });

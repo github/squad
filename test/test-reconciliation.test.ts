@@ -132,10 +132,21 @@ describe('release test reconciliation', () => {
     const title = '[platform: win32] removes the legacy raw uppercase Windows drive hash while preserving unrelated entries';
     const memoryTitle = '[platform: win32] retries transient Windows index rename sharing violations';
     const storageTitle = '[platform: win32] accepts a root given as a Windows 8.3 short path';
+    const probeTitles = [
+      '[platform: win32] starts npx from PATH with the arguments that squad init writes',
+      '[platform: win32] passes every argument unchanged to a command on PATH',
+      '[platform: win32] passes every argument unchanged to a path with a space',
+      '[platform: win32] passes every argument unchanged to a relative path with forward slashes',
+      '[platform: win32] passes every argument unchanged to a command that starts with @',
+      '[platform: win32] ignores an npx.cmd in the checkout',
+    ];
     const result = reconcile(reportForMany([
       { file: 'D:\\a\\squad\\squad\\test\\mcp-root-write.test.ts', title, status: 'passed' },
       { file: 'D:\\a\\squad\\squad\\test\\memory-providers.test.ts', title: memoryTitle, status: 'passed' },
       { file: 'D:\\a\\squad\\squad\\test\\storage-provider.test.ts', title: storageTitle, status: 'passed' },
+      ...probeTitles.map((probeTitle) => ({
+        file: 'D:\\a\\squad\\squad\\test\\mcp-probe.test.ts', title: probeTitle, status: 'passed',
+      })),
     ]), {
       platform: 'win32',
       requirePlatformExecutions: true,
@@ -163,6 +174,9 @@ describe('release test reconciliation', () => {
         status: 'passed',
         ok: true,
       },
+      ...probeTitles.map((probeTitle) => ({
+        file: 'test/mcp-probe.test.ts', title: probeTitle, platform: 'win32', status: 'passed', ok: true,
+      })),
     ]);
     expect(result.summary.ok).toBe(true);
     expect(shouldFail(result, { failOnUnexplained: true })).toBe(false);
@@ -178,6 +192,8 @@ describe('release test reconciliation', () => {
       expect.objectContaining({ file: 'test/mcp-root-write.test.ts', platform: 'win32', status: 'missing', ok: false }),
       expect.objectContaining({ file: 'test/memory-providers.test.ts', platform: 'win32', status: 'missing', ok: false }),
       expect.objectContaining({ file: 'test/storage-provider.test.ts', platform: 'win32', status: 'missing', ok: false }),
+      ...Array.from({ length: 6 }, () => (
+        expect.objectContaining({ file: 'test/mcp-probe.test.ts', platform: 'win32', status: 'missing', ok: false }))),
     ]);
     expect(result.summary.ok).toBe(false);
     expect(shouldFail(result, { failOnUnexplained: true })).toBe(true);

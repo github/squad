@@ -166,14 +166,14 @@ export async function probeSquadStateBridge(
 }
 
 function spawnForProbe(command: string, args: string[], cwd: string): ChildProcessWithoutNullStreams {
-  if (
-    process.platform === 'win32' &&
-    (/\.(?:cmd|bat)$/i.test(command) || /^(?:npx|npm|pnpm|yarn)$/i.test(command))
-  ) {
+  const isPackageRunner = /^(?:npx|npm|pnpm|yarn)(?:\.cmd)?$/i.test(command);
+  if (process.platform === 'win32' && (isPackageRunner || /\.(?:cmd|bat)$/i.test(command))) {
     const comspec = process.env.ComSpec ?? 'cmd.exe';
-    const commandLine = [command, ...args].map(quoteWindowsArg).join(' ');
-    return spawn(comspec, ['/d', '/s', '/c', `"${commandLine}"`], {
+    const commandLine = [quoteWindowsCommand(command), ...args.map(quoteWindowsArg)].join(' ');
+    return spawn(comspec, ['/d', '/e:on', '/v:off', '/s', '/c', `"${commandLine}"`], {
       cwd,
+      // cmd.exe looks in the current directory before PATH, so an npx.cmd in the checkout would run.
+      env: isPackageRunner ? { ...process.env, NoDefaultCurrentDirectoryInExePath: '1' } : process.env,
       detached: false,
       windowsHide: true,
       // The line is already quoted for cmd.exe, which doesn't understand the \" that Node would write.
@@ -189,17 +189,23 @@ function spawnForProbe(command: string, args: string[], cwd: string): ChildProce
   });
 }
 
+/** Quote the command. cmd.exe drops an unquoted `@` at the start of a line, so that one is escaped. */
+function quoteWindowsCommand(value: string): string {
+  return quoteWindowsArg(value).replace(/^@/, '^@');
+}
+
 /**
  * Quote a command or argument for cmd.exe and for the batch file that it runs.
  *
  * - A plain name such as `npx` stays unquoted. When cmd.exe finds a quoted name on PATH, `%~dp0`
  *   in that batch file is the current directory, and npx.cmd looks for npm there.
+ * - A value with `/` is quoted, because cmd.exe ends an unquoted command name there.
  * - `"` becomes `""`. With `\"`, cmd.exe would take the rest of the value as unquoted.
  * - `%` is followed by `%cd:~,%`, which expands to nothing. That keeps cmd.exe from reading
  *   `%PATH%` as a variable.
  */
 function quoteWindowsArg(value: string): string {
-  if (/^[\w@./:\\-]*[\w@./:-]$/.test(value)) return value;
+  if (/^[\w@.:\\-]*[\w@.:-]$/.test(value)) return value;
   const escaped = value
     .replace(/(\\*)"/g, '$1$1""')
     .replace(/(\\+)$/, '$1$1')
