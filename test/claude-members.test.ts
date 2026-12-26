@@ -100,6 +100,31 @@ describe('renderClaudeMember: charter → Claude subagent frontmatter', () => {
     expect(md).toContain('do not spawn subagents of your own');
     expect(md).toContain(NOTE);
   });
+
+  // #2577: on orphan/two-layer the working-tree history.md is an ignored, stale seed (or absent);
+  // the live history is on the squad-state branch, which squad_state_read serves.
+  it('reads history through squad_state_read when the member can call it, with the file only as a fallback', () => {
+    const md = renderClaudeMember('dallas', charter(), [], '.squad', NOTE);
+    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`, and `teamRoot` set to the TEAM ROOT if the spawn prompt gives one)');
+    // The file is a fallback only where it's current: the local backend. On a git backend it's the
+    // stale seed, so the member works from the spawn prompt instead.
+    expect(md).toContain("If that tool is unavailable or can't confirm your TEAM ROOT, read `.squad/agents/dallas/history.md` only when the team keeps its state in files (its `.squad/config.json` has no `stateBackend`, or `\"local\"` or its old name `\"worktree\"`); otherwise work from the spawn prompt and say your history wasn't available.");
+    expect(md).not.toContain('and your history at `.squad/agents/dallas/history.md`');
+    expect(md).toContain('read your charter at `.squad/agents/dallas/charter.md`');
+  });
+
+  it('does the same when the authored Tools list includes squad_state_read', () => {
+    const ext = '## x-squad-host-claude\n- **Tools:** Read, Grep, mcp__squad_state__squad_state_read';
+    const md = renderClaudeMember('dallas', charter({ extension: ext }), [], '.squad', NOTE);
+    expect(md).toContain('read your history with `squad_state_read` (key `agents/dallas/history.md`, and `teamRoot`');
+  });
+
+  it('keeps the file path when the authored Tools list cannot read state', () => {
+    const ext = '## x-squad-host-claude\n- **Tools:** Read, Grep, Glob';
+    const md = renderClaudeMember('dallas', charter({ extension: ext }), [], '.squad', NOTE);
+    expect(md).toContain('read your charter at `.squad/agents/dallas/charter.md` and your history at `.squad/agents/dallas/history.md`');
+    expect(md).not.toContain('squad_state_read` (key');
+  });
 });
 
 describe('X-squad-host-claude charter extension', () => {

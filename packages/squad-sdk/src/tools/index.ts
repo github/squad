@@ -10,7 +10,9 @@
  *   - squad_skill:  Read/write agent skills
  */
 
+import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { SquadTool, SquadToolResult } from '../adapter/types.js';
@@ -35,6 +37,106 @@ function resolvedTeamDirectory(squadRoot: string): string {
   return basename === '.squad' || basename === '.ai-team'
     ? path.dirname(resolved)
     : resolved;
+}
+
+/**
+ * Backends whose state lives in git refs, which every worktree of a repository shares. The orphan
+ * branch name is fixed (`squad-state`), so the same backend in two worktrees is the same store.
+ */
+const GIT_REF_STATE_BACKENDS = new Set(['orphan', 'two-layer']);
+
+/** The first sentence of `squad_state_read`'s refusal for an unconfirmed TEAM ROOT. */
+const TEAM_ROOT_REFUSAL = 'Not read: this squad_state server cannot confirm that it serves the team at that TEAM ROOT.';
+
+function realDirectory(dir: string): string | undefined {
+  try {
+    return fs.realpathSync.native(path.resolve(dir));
+  } catch {
+    return undefined;
+  }
+}
+
+function sameDirectory(a: string, b: string): boolean {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/** The worktrees of the repository at `dir`, from git run there. Empty when git can't say. */
+function repositoryWorktrees(dir: string): string[] {
+  try {
+    const out = execFileSync('git', ['worktree', 'list', '--porcelain'], {
+      cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000,
+    });
+    return out.split(/\r?\n/)
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => realDirectory(line.slice('worktree '.length)))
+      .filter((wt): wt is string => wt !== undefined);
+  } catch {
+    return [];
+  }
+}
+
+/** Squad dir names in the resolver's order: `.squad`, then the legacy `.ai-team`. */
+const SQUAD_DIR_NAMES = ['.squad', '.ai-team'];
+
+/** The squad dir a team root uses, canonical, in the resolver's order. Undefined when it has none. */
+function activeSquadDir(teamDir: string): string | undefined {
+  for (const name of SQUAD_DIR_NAMES) {
+    const dir = realDirectory(path.join(teamDir, name));
+    if (dir) return dir;
+  }
+  return undefined;
+}
+
+function isWithin(parent: string, child: string): boolean {
+  const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const rel = path.relative(norm(parent), norm(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * The state backend a squad dir's own `config.json` selects, named as the runtime names it
+ * (legacy aliases as in `normalizeBackendType`). Undefined when its state is elsewhere (a linked
+ * team or external state) or the config can't be read. `teamRoot: "."` is the "not linked"
+ * sentinel, as `resolveSquadPaths` reads it.
+ */
+function configuredLocalBackend(squadDir: string): string | undefined {
+  let config: Record<string, unknown>;
+  try {
+    config = JSON.parse(fs.readFileSync(path.join(squadDir, 'config.json'), 'utf8')) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return undefined;
+  const linked = Boolean(config['teamRoot']) && config['teamRoot'] !== '.';
+  if (linked || config['stateLocation'] === 'external') return undefined;
+  const backend = typeof config['stateBackend'] === 'string' ? config['stateBackend'] : 'local';
+  return backend === 'git-notes' ? 'two-layer' : backend === 'worktree' ? 'local' : backend;
+}
+
+/**
+ * Whether `teamRoot` (a TEAM ROOT from a spawn prompt: the team root, or its squad dir) names the
+ * team whose state this server reads (#2577 review). The comparison is between canonical squad
+ * dirs, and it fails closed: only the served squad dir itself, or the squad dir at the same
+ * relative path in another worktree of the served repository (a monorepo subfolder included)
+ * whose own config selects the same git-ref backend and links no other team. Git runs only in
+ * the served repository, never in the given path.
+ */
+function servesTeamRoot(squadRoot: string, backendName: string, teamRoot: string): boolean {
+  const given = path.resolve(teamRoot);
+  const requested = SQUAD_DIR_NAMES.includes(path.basename(given)) ? realDirectory(given) : activeSquadDir(given);
+  if (!requested) return false;
+  const served = realDirectory(squadRoot) ?? path.resolve(squadRoot);
+  if (sameDirectory(served, requested)) return true;
+  if (!GIT_REF_STATE_BACKENDS.has(backendName)) return false;
+  const worktrees = repositoryWorktrees(path.dirname(served));
+  const home = worktrees.filter((wt) => isWithin(wt, served)).sort((a, b) => b.length - a.length)[0];
+  if (!home) return false;
+  const relative = path.relative(home, served);
+  const sameSpot = worktrees.some((wt) => {
+    const candidate = realDirectory(path.join(wt, relative));
+    return candidate !== undefined && sameDirectory(candidate, requested);
+  });
+  return sameSpot && configuredLocalBackend(requested) === backendName;
 }
 
 // --- Argument Sanitization ---
@@ -106,6 +208,8 @@ export interface MemoryEntry {
 
 export interface StateReadRequest {
   key: string;
+  /** The TEAM ROOT from the spawn prompt: the read fails rather than return another team's state. */
+  teamRoot?: string;
 }
 
 export interface StateWriteRequest {
@@ -792,12 +896,25 @@ export class ToolRegistry {
         type: 'object',
         properties: {
           key: { type: 'string', description: 'State key relative to .squad/, for example decisions.md or agents/data/history.md' },
+          teamRoot: { type: 'string', description: 'The TEAM ROOT from your spawn prompt, if it gave one. The read then fails, instead of returning the state of another team, unless this server can confirm it serves that team.' },
         },
         required: ['key'],
       },
       handler: async (args) => {
         try {
           const key = normalizeStateToolKey(args.key);
+          const teamRoot = typeof args.teamRoot === 'string' ? args.teamRoot.trim() : '';
+          if (teamRoot && !servesTeamRoot(this.squadRoot, this.backendName, teamRoot)) {
+            // No paths, and no hint whether the path exists: the caller already has its TEAM ROOT.
+            // What to do next mirrors the member prompt: disk only where it's current.
+            return {
+              textResultForLlm: `${TEAM_ROOT_REFUSAL} Check that TEAM ROOT is right. If that team keeps its state in files ` +
+                `(its config.json has no stateBackend, or "local" or "worktree"), read ${key} under its squad folder; ` +
+                `otherwise don't use a disk copy: ask the coordinator for it.`,
+              resultType: 'failure',
+              error: 'TEAM ROOT not confirmed as the team this server serves',
+            };
+          }
           const content = this.storage.readSync(path.join(this.squadRoot, key));
           if (content === undefined) {
             return {
