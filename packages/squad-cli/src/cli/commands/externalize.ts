@@ -16,7 +16,7 @@
 
 import path from 'node:path';
 import { writeFileSync } from 'node:fs';
-import { FSStorageProvider, resolveExternalStateDir, deriveProjectKey } from '@bradygaster/squad-sdk';
+import { FSStorageProvider, readJsonFileForUpdate, resolveExternalStateDir, deriveProjectKey, stripUtf8Bom } from '@bradygaster/squad-sdk';
 import { fatal } from '../core/errors.js';
 
 const storage = new FSStorageProvider();
@@ -60,19 +60,9 @@ export function runExternalize(projectDir: string, projectKey?: string): void {
 
   // Read the local config before moving anything. It can identify an existing
   // external directory created by an older Squad version that had no owner file.
+  // An unparseable config stops here, before any state is moved or rewritten.
   const configPath = path.join(squadDir, 'config.json');
-  let existingConfig: Record<string, unknown> = {};
-  if (storage.existsSync(configPath)) {
-    try {
-      const raw = storage.readSync(configPath);
-      if (raw != null) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          existingConfig = parsed as Record<string, unknown>;
-        }
-      }
-    } catch { /* start fresh if config is malformed */ }
-  }
+  const existingConfig: Record<string, unknown> = readJsonFileForUpdate(configPath, 'object', storage) ?? {};
 
   ensureExternalStateOwnership(projectDir, key, externalDir, existingConfig);
 
@@ -198,7 +188,7 @@ export function runInternalize(projectDir: string): void {
 
   let config: { stateLocation?: string; projectKey?: string };
   try {
-    config = JSON.parse(storage.readSync(configPath) ?? '{}');
+    config = JSON.parse(stripUtf8Bom(storage.readSync(configPath) ?? '{}'));
   } catch {
     fatal('.squad/config.json is malformed.');
     return;
@@ -243,7 +233,7 @@ export function runInternalize(projectDir: string): void {
   try {
     const raw = storage.readSync(configPath);
     if (raw != null) {
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(stripUtf8Bom(raw));
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         fullConfig = parsed as Record<string, unknown>;
       }
