@@ -12,9 +12,16 @@ on:
       - 'packages/squad-sdk/src/client/adapters/claude-plugin.ts'
       - 'packages/squad-sdk/src/client/adapters/claude-hooks.ts'
       - 'packages/squad-cli/src/cli/core/mcp-spec.ts'
+      - 'packages/squad-cli/src/cli-entry.ts'
+      - 'packages/squad-cli/src/cli/commands/doctor.ts'
+      - 'packages/squad-cli/package.json'
+      - 'packages/squad-sdk/package.json'
       - 'plugins/squad/scripts/**'
+      - 'scripts/build-standalone.mjs'
+      - 'test/helpers/prepare-doctor-launchers.mjs'
       - 'test/launcher-argv.test.ts'
       - 'test/portable-launch.test.ts'
+      - 'test/scripts/crlf-worktree-repair.test.ts'
       - '.github/workflows/squad-launcher-platforms.yml'
   workflow_dispatch:
 
@@ -57,3 +64,13 @@ jobs:
       - name: Launcher tests
         shell: bash
         run: npx vitest run test/launcher-argv.test.ts test/portable-launch.test.ts --reporter=default
+      - name: Build Windows Doctor launcher test fixtures
+        if: runner.os == 'Windows'
+        shell: bash
+        run: npm exec --call 'node test/helpers/prepare-doctor-launchers.mjs'
+      - name: Windows Doctor launcher and Git isolation tests
+        if: runner.os == 'Windows'
+        shell: bash
+        run: npx vitest run test/scripts/crlf-worktree-repair.test.ts --reporter=default
+        env:
+          SQUAD_TEST_CRLF_REQUIRE_LAUNCHERS: '1'
