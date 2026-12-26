@@ -76,7 +76,7 @@ async function loadSquadConfig(cwd: string, cacheBust = false): Promise<LoadedCo
   ];
 
   for (const candidate of candidates) {
-    if (storage.existsSync(candidate)) {
+    if (await storage.exists(candidate)) {
       try {
         const baseUrl = pathToFileURL(candidate).href;
         const url = cacheBust ? `${baseUrl}?update=${Date.now()}-${Math.random()}` : baseUrl;
@@ -433,6 +433,13 @@ interface BuildResult {
   drifted: string[];
 }
 
+/** When state is externalized, .squad/ paths are written to the external dir. */
+function resolveOutputPath(cwd: string, relPath: string, stateDir?: string): string {
+  return (stateDir && relPath.startsWith('.squad/'))
+    ? path.join(stateDir, relPath.slice('.squad/'.length))
+    : path.join(cwd, relPath);
+}
+
 function writeFiles(cwd: string, files: GeneratedFile[], stateDir?: string): BuildResult {
   const storage = new FSStorageProvider();
   let written = 0;
@@ -445,16 +452,27 @@ function writeFiles(cwd: string, files: GeneratedFile[], stateDir?: string): Bui
       continue;
     }
 
-    // When state is externalized, .squad/ paths are written to the external dir
-    const baseDir = (stateDir && file.relPath.startsWith('.squad/'))
-      ? path.join(stateDir, file.relPath.slice('.squad/'.length))
-      : path.join(cwd, file.relPath);
+    storage.writeSync(resolveOutputPath(cwd, file.relPath, stateDir), file.content);
+    written++;
+  }
 
-    const absPath = (stateDir && file.relPath.startsWith('.squad/'))
-      ? baseDir
-      : path.join(cwd, file.relPath);
+  return { files, written, skipped, drifted };
+}
 
-    storage.writeSync(absPath, file.content);
+/** Non-blocking variant of {@link writeFiles} used by `--watch` rebuilds. */
+async function writeFilesAsync(cwd: string, files: GeneratedFile[], stateDir?: string): Promise<BuildResult> {
+  const storage = new FSStorageProvider();
+  let written = 0;
+  let skipped = 0;
+  const drifted: string[] = [];
+
+  for (const file of files) {
+    if (isProtected(file.relPath)) {
+      skipped++;
+      continue;
+    }
+
+    await storage.write(resolveOutputPath(cwd, file.relPath, stateDir), file.content);
     written++;
   }
 
@@ -596,14 +614,14 @@ async function watchSquadConfig(
   const debounceMs = options.debounceMs ?? 75;
   let lastContent = '';
   try {
-    lastContent = fs.readFileSync(initialSource, 'utf-8');
+    lastContent = await fs.promises.readFile(initialSource, 'utf-8');
   } catch {
     // Ignore initial read failure
   }
 
   await new Promise<void>((resolve) => {
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-    let rebuilding = false;
+    let inFlight: Promise<void> | undefined;
     let pendingRebuild = false;
     let closed = false;
 
@@ -615,35 +633,32 @@ async function watchSquadConfig(
       process.off('SIGINT', onSignal);
       process.off('SIGTERM', onSignal);
       options.signal?.removeEventListener('abort', onAbort);
-      resolve();
+      // Resolve only after an in-flight rebuild settles so no writes happen after runBuild returns.
+      void (inFlight ?? Promise.resolve()).then(() => resolve());
     };
 
     const onSignal = () => cleanup();
     const onAbort = () => cleanup();
 
-    const triggerRebuild = async () => {
-      if (closed) return;
-      if (rebuilding) {
-        pendingRebuild = true;
-        return;
-      }
-      rebuilding = true;
+    // All I/O here is async so rebuilds never block the event loop (#2537).
+    const rebuildOnce = async () => {
       try {
         let currentContent = '';
         try {
-          currentContent = fs.readFileSync(initialSource, 'utf-8');
+          currentContent = await fs.promises.readFile(initialSource, 'utf-8');
         } catch {
           // File may be mid-rename during atomic save; wait for next event
           return;
         }
-        if (currentContent === lastContent) {
+        if (closed || currentContent === lastContent) {
           return;
         }
         lastContent = currentContent;
 
         const { config: updatedConfig, source: updatedSource } = await loadSquadConfig(cwd, true);
+        if (closed) return;
         const updatedFiles = buildFilePlan(updatedConfig);
-        const rebuildResult = writeFiles(cwd, updatedFiles, stateDir);
+        const rebuildResult = await writeFilesAsync(cwd, updatedFiles, stateDir);
         success(`squad build complete — generated ${rebuildResult.written} file(s)`);
         options.onRebuild?.({
           written: rebuildResult.written,
@@ -652,22 +667,29 @@ async function watchSquadConfig(
         });
       } catch (err) {
         warn(`Rebuild failed: ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        rebuilding = false;
+      }
+    };
+
+    const triggerRebuild = () => {
+      if (closed) return;
+      if (inFlight) {
+        pendingRebuild = true;
+        return;
+      }
+      inFlight = rebuildOnce().finally(() => {
+        inFlight = undefined;
         if (pendingRebuild && !closed) {
           pendingRebuild = false;
-          void triggerRebuild();
+          triggerRebuild();
         }
-      }
+      });
     };
 
     const watcher = fs.watch(watchDir, (_eventType, filename) => {
       if (closed) return;
       if (filename && filename !== targetBasename) return;
       if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        void triggerRebuild();
-      }, debounceMs);
+      debounceTimer = setTimeout(triggerRebuild, debounceMs);
     });
 
     process.on('SIGINT', onSignal);
