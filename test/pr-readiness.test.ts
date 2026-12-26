@@ -1003,6 +1003,104 @@ describe('run()', () => {
     expect(branchCheck.detail).toContain('Could not determine');
   });
 
+  it('uses the live base for the comparison, checklist, and footer links', async () => {
+    const mockFetch = createMockFetch({
+      pr: { base: { ref: 'main' }, labels: [] },
+      compare: { behind_by: 3 },
+    });
+    const result = await run({ env: baseEnv, fetchFn: mockFetch });
+
+    const compareCalls = mockFetch.mock.calls.filter(([url]) => url.includes('/compare/'));
+    expect(compareCalls.map(([url]) => url)).toEqual([
+      'https://api.github.com/repos/testorg/testrepo/compare/main...abc123',
+    ]);
+    expect(result.checks.find((c) => c.name === 'Branch up to date')).toMatchObject({
+      pass: false,
+      detail: 'main is 3 commit(s) ahead — rebase recommended',
+    });
+
+    const postCall = mockFetch.mock.calls.find(
+      ([url, opts]) => opts?.method === 'POST' && url.endsWith('/issues/42/comments'),
+    );
+    expect(postCall).toBeDefined();
+    const body = JSON.parse(postCall[1].body).body;
+    expect(body).toContain('/blob/main/CONTRIBUTING.md#pr-readiness-checklist');
+    expect(body).toContain('/blob/main/.github/PR_REQUIREMENTS.md');
+    expect(body).not.toContain('/blob/dev/');
+  });
+
+  it.each([
+    {
+      scenario: 'skip-changelog is added',
+      snapshot: [],
+      live: [{ name: 'skip-changelog' }],
+      pass: true,
+      detail: 'Changeset skipped via `skip-changelog` label',
+    },
+    {
+      scenario: 'skip-changelog is removed while other labels remain',
+      snapshot: [{ name: 'skip-changelog' }],
+      live: [{ name: 'bug' }],
+      pass: false,
+      detail: 'Missing `.changeset/*.md`',
+    },
+    {
+      scenario: 'skip-changelog is removed leaving no labels',
+      snapshot: [{ name: 'skip-changelog' }],
+      live: [],
+      pass: false,
+      detail: 'Missing `.changeset/*.md`',
+    },
+  ])('uses live labels when $scenario', async ({ snapshot, live, pass, detail }) => {
+    const mockFetch = createMockFetch({
+      pr: { base: { ref: 'dev' }, labels: live },
+      files: [{ filename: 'packages/squad-sdk/src/foo.ts' }],
+    });
+    const env = { ...baseEnv, PR_LABELS: JSON.stringify(snapshot) };
+    const result = await run({ env, fetchFn: mockFetch });
+
+    const changesetCheck = result.checks.find((c) => c.name === 'Changeset present');
+    expect(changesetCheck.pass).toBe(pass);
+    expect(changesetCheck.detail).toContain(detail);
+  });
+
+  it('falls back to the snapshot base and labels when the initial PR read fails', async () => {
+    const mockFetch = createMockFetch({
+      pr: { base: { ref: 'main' }, labels: [] },
+      files: [{ filename: 'packages/squad-sdk/src/foo.ts' }],
+    });
+    const respond = mockFetch.getMockImplementation();
+    let firstPrRead = true;
+    mockFetch.mockImplementation(async (url, opts) => {
+      if (firstPrRead && /\/pulls\/\d+$/.test(url)) {
+        firstPrRead = false;
+        return { ok: false, status: 503, headers: new Map([['link', '']]) };
+      }
+      return respond(url, opts);
+    });
+
+    const env = {
+      ...baseEnv,
+      PR_LABELS: JSON.stringify([{ name: 'skip-changelog' }]),
+    };
+    const result = await run({ env, fetchFn: mockFetch });
+
+    expect(firstPrRead).toBe(false);
+    expect(mockFetch.mock.calls.some(([url]) => url.endsWith('/compare/dev...abc123'))).toBe(true);
+    expect(result.checks.find((c) => c.name === 'Branch up to date').detail).toBe('Up to date with dev');
+    expect(result.checks.find((c) => c.name === 'Changeset present')).toMatchObject({
+      pass: true,
+      detail: 'Changeset skipped via `skip-changelog` label',
+    });
+    const postCall = mockFetch.mock.calls.find(
+      ([url, opts]) => opts?.method === 'POST' && url.endsWith('/issues/42/comments'),
+    );
+    expect(postCall).toBeDefined();
+    const body = JSON.parse(postCall[1].body).body;
+    expect(body).toContain('/blob/dev/CONTRIBUTING.md#pr-readiness-checklist');
+    expect(body).toContain('/blob/dev/.github/PR_REQUIREMENTS.md');
+  });
+
   it('passes PR labels through for changeset check', async () => {
     const mockFetch = createMockFetch({
       files: [{ filename: 'packages/squad-sdk/src/foo.ts' }],
