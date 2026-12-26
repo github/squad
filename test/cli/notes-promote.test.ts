@@ -191,4 +191,29 @@ describe('squad notes promote', () => {
     expect(r2.promoted.length).toBe(0);
     expect(r2.archived.length).toBe(1);
   });
+
+  it('in a linked project, promotes the team repo notes into the team state branch (#2320)', { timeout: 60_000 }, async () => {
+    // The team repo holds the notes and the state branch; the project repo holds neither.
+    const team = mkRepo();
+    dir = team.dir;
+    fs.writeFileSync(path.join(team.squadDir, 'team.md'), '# Team\n');
+    addSquadNote(team.dir, 'research', { promote_to_permanent: true, finding: 'cache' });
+    const project = path.join(team.dir, '..', `${path.basename(team.dir)}-project`);
+    fs.mkdirSync(path.join(project, '.squad'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.squad', 'config.json'),
+      JSON.stringify({ version: 1, teamRoot: `../${path.basename(team.dir)}`, stateBackend: 'two-layer' }));
+    execFileSync('git', ['init', '--quiet', '-b', 'main'], { cwd: project });
+    try {
+      expect(await runNotesPromote(project, [])).toBe(0);
+
+      const sha = headSha(team.dir);
+      const promoted = execFileSync('git', ['show', `refs/heads/squad-state:promoted/squad/research/${sha}.json`],
+        { cwd: team.dir, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] });
+      expect(JSON.parse(promoted)).toMatchObject({ finding: 'cache' });
+      expect(hasNote(team.dir, 'research')).toBe(false);
+      expect(execFileSync('git', ['for-each-ref', 'refs/heads/squad-state', 'refs/notes'], { cwd: project, encoding: 'utf-8' })).toBe('');
+    } finally {
+      cleanup(project);
+    }
+  });
 });

@@ -19,7 +19,7 @@
 
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
-import { resolveStateBackend, TwoLayerBackend, type PromoteNotesResult } from '@bradygaster/squad-sdk';
+import { resolveSquadState, resolveStateBackend, TwoLayerBackend, type PromoteNotesResult } from '@bradygaster/squad-sdk';
 import { resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
 import { BOLD, RESET, DIM, GREEN, YELLOW, RED } from '../core/output.js';
 import { fatal, fatalNoSquad } from '../core/errors.js';
@@ -154,9 +154,17 @@ export async function runNotesPromote(cwd: string, args: string[]): Promise<numb
   }
 
   const squadDir = paths.projectDir;
-  const repoRoot = path.resolve(squadDir, '..');
-
-  const backend = resolveStateBackend(squadDir, repoRoot);
+  let repoRoot = path.resolve(squadDir, '..');
+  let backend = resolveStateBackend(squadDir, repoRoot);
+  // A linked team on a git backend keeps its state and notes in the team repo (#2320): scan and
+  // promote there, with the backend bound to it.
+  if (paths.mode === 'remote') {
+    const state = resolveSquadState(cwd);
+    if (state) {
+      repoRoot = state.stateRepoRoot;
+      backend = state.backend;
+    }
+  }
   if (!(backend instanceof TwoLayerBackend)) {
     console.log(`${YELLOW}⚠ stateBackend is '${backend.name}', not 'two-layer'. Nothing to promote.${RESET}`);
     console.log(`${DIM}  Run 'squad upgrade --state-backend two-layer' to enable note promotion.${RESET}`);

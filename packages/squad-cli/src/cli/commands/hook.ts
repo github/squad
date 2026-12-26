@@ -39,7 +39,9 @@ export async function runHookCommand(args: string[]): Promise<number> {
     const raw = await readStdin();
     const input = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
     const start = process.env['CLAUDE_PROJECT_DIR'] || (typeof input['cwd'] === 'string' ? input['cwd'] : '') || process.cwd();
-    const state = resolveSquadState(start);
+    // Paths only: a hook never fetches a linked team's published state, so an unreachable or slow
+    // remote can't drop its warnings or stall the agent turn.
+    const state = resolveSquadState(start, undefined, { adoptPublishedState: false });
     if (!state) return 0;
     const out = runClaudeHook(event, input, {
       root: state.repoRoot,
