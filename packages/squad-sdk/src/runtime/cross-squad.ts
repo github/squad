@@ -9,6 +9,7 @@
 
 import { join } from 'path';
 import { FSStorageProvider } from '../storage/fs-storage-provider.js';
+import { readJsonFileForUpdate, stripUtf8Bom } from '../config/json-file.js';
 
 const storage = new FSStorageProvider();
 
@@ -171,33 +172,36 @@ export function discoverFromUpstreams(squadDir: string): DiscoveredSquad[] {
 
   let config: UpstreamJsonFile;
   try {
-    config = JSON.parse(storage.readSync(upstreamPath) ?? '') as UpstreamJsonFile;
+    config = JSON.parse(stripUtf8Bom(storage.readSync(upstreamPath) ?? '')) as UpstreamJsonFile;
   } catch {
     return [];
   }
 
-  if (!Array.isArray(config.upstreams)) return [];
+  if (config === null || typeof config !== 'object' || !Array.isArray(config.upstreams)) return [];
 
   const discovered: DiscoveredSquad[] = [];
-  for (const upstream of config.upstreams) {
-    if (upstream.type === 'local' && upstream.source) {
-      const manifest = readManifest(upstream.source);
+  for (const upstream of config.upstreams as unknown[]) {
+    if (upstream === null || typeof upstream !== 'object') continue;
+    const { type, source, name } = upstream as Partial<UpstreamEntry>;
+    if (typeof name !== 'string') continue;
+    if (type === 'local' && typeof source === 'string' && source) {
+      const manifest = readManifest(source);
       if (manifest) {
         discovered.push({
           manifest,
           source: 'upstream',
-          sourceRef: upstream.name,
+          sourceRef: name,
         });
       }
-    } else if (upstream.type === 'git') {
+    } else if (type === 'git') {
       // For git upstreams, check the cached clone directory
-      const cloneDir = join(squadDir, '_upstream_repos', upstream.name);
+      const cloneDir = join(squadDir, '_upstream_repos', name);
       const manifest = readManifest(cloneDir);
       if (manifest) {
         discovered.push({
           manifest,
           source: 'upstream',
-          sourceRef: upstream.name,
+          sourceRef: name,
         });
       }
     }
@@ -216,7 +220,7 @@ export function discoverFromRegistry(registryPath: string): DiscoveredSquad[] {
   let entries: Array<{ name: string; path: string }>;
   try {
     const raw = storage.readSync(registryPath) ?? '';
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(stripUtf8Bom(raw));
     if (!Array.isArray(parsed)) return [];
     entries = parsed as Array<{ name: string; path: string }>;
   } catch {
@@ -225,7 +229,7 @@ export function discoverFromRegistry(registryPath: string): DiscoveredSquad[] {
 
   const discovered: DiscoveredSquad[] = [];
   for (const entry of entries) {
-    if (typeof entry.path === 'string') {
+    if (entry !== null && typeof entry === 'object' && typeof entry.path === 'string') {
       const manifest = readManifest(entry.path);
       if (manifest) {
         discovered.push({
@@ -283,17 +287,27 @@ export function readSquadRegistry(squadDir: string): RegistryEntry[] {
   if (!storage.existsSync(registryPath)) return [];
   try {
     const raw = storage.readSync(registryPath) ?? '';
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(stripUtf8Bom(raw));
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((e): e is RegistryEntry =>
-        typeof e === 'object' && e !== null &&
-        typeof (e as RegistryEntry).name === 'string' &&
-        typeof (e as RegistryEntry).path === 'string',
-      );
+    return parsed.filter(isRegistryEntry);
   } catch {
     return [];
   }
+}
+
+function isRegistryEntry(e: unknown): e is RegistryEntry {
+  return typeof e === 'object' && e !== null &&
+    typeof (e as RegistryEntry).name === 'string' &&
+    typeof (e as RegistryEntry).path === 'string';
+}
+
+/**
+ * Read every raw entry of `.squad/squad-registry.json` before an update, so
+ * entries this version does not recognise are written back unchanged.
+ * Throws `JsonFileParseError` when the file exists but is not a JSON array.
+ */
+function readSquadRegistryForUpdate(squadDir: string): unknown[] {
+  return readJsonFileForUpdate(join(squadDir, 'squad-registry.json'), 'array', storage) ?? [];
 }
 
 /**
@@ -323,22 +337,23 @@ export interface AddRegistryEntryResult {
  *
  * Validates that the path resolves to a readable manifest before writing.
  * Refuses on duplicate name. Accepts both repo-root and `.squad`-suffixed
- * paths (see `readManifest`).
+ * paths (see `readManifest`). Throws `JsonFileParseError`, leaving the file
+ * unchanged, if the existing registry is not a JSON array.
  */
 export function addRegistryEntry(
   squadDir: string,
   name: string,
   path: string,
 ): AddRegistryEntryResult {
-  const existing = readSquadRegistry(squadDir);
-  if (existing.some(e => e.name === name)) {
+  const existing = readSquadRegistryForUpdate(squadDir);
+  if (existing.some(e => isRegistryEntry(e) && e.name === name)) {
     return { added: false, reason: 'duplicate-name' };
   }
   const manifest = readManifest(path);
   if (!manifest) {
     return { added: false, reason: 'invalid-manifest' };
   }
-  const next = [...existing, { name, path }];
+  const next = [...existing, { name, path }] as RegistryEntry[];
   writeSquadRegistry(squadDir, next);
   return { added: true, manifest };
 }
@@ -346,10 +361,12 @@ export function addRegistryEntry(
 /**
  * Remove an entry from `.squad/squad-registry.json` by name.
  * Returns true if an entry was removed, false if no matching name was found.
+ * Throws `JsonFileParseError`, leaving the file unchanged, if the existing
+ * registry is not a JSON array.
  */
 export function removeRegistryEntry(squadDir: string, name: string): boolean {
-  const existing = readSquadRegistry(squadDir);
-  const next = existing.filter(e => e.name !== name);
+  const existing = readSquadRegistryForUpdate(squadDir);
+  const next = existing.filter(e => !(isRegistryEntry(e) && e.name === name)) as RegistryEntry[];
   if (next.length === existing.length) return false;
   writeSquadRegistry(squadDir, next);
   return true;
