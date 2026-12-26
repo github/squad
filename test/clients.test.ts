@@ -247,8 +247,9 @@ describe('coordinator Ralph mode', () => {
 describe('coordinator behavioral-contract parity', () => {
   const sections: Array<[string, RegExp[]]> = [
     ['Response Mode', [/Response Mode Selection/, /\*\*Direct\*\*/, /\*\*Lightweight\*\*/, /\*\*Standard\*\*/, /\*\*Full\*\*/]],
-    // Session and orchestration logs are retired, as in the Copilot coordinator and Scribe's charter (#2454).
-    ['Scribe', [/Scribe spawn protocol and drop-box/, /decisions\/inbox\//, /neither Scribe nor you writes session logs or orchestration logs/, /squad_state_health/]],
+    // Session and orchestration logs are retired, as in the Copilot coordinator and Scribe's charter (#2454),
+    // and Scribe merges decisions only (#2321): no archiving, size hygiene is `squad nap`.
+    ['Scribe', [/Scribe spawn protocol and drop-box/, /decisions\/inbox\//, /neither Scribe nor you writes session logs or orchestration logs/, /squad_state_health/, /Scribe merges decisions only/, /squad nap/]],
     ['Reviewer Rejection', [/Reviewer rejection protocol and strict lockout/, /locked out/, /may not self-revise/]],
     ['Rai', [/Rai \(RAI Reviewer\)/, /🟢 Green/, /🟡 Yellow/, /🔴 Red/, /blocks shipping/]],
     ['Fact Checker', [/Fact Checker \(verification and devil's advocate\)/, /✅/, /⚠️/, /❌/, /🔍/, /steelmans/, /pre-mortem/]],
