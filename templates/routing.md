@@ -26,10 +26,11 @@ here only when their agent names also exist in the casting registry.
 
 ## Rules
 
-1. **Eager by default** — spawn all agents who could usefully start work, including anticipatory downstream work.
-2. **Scribe always runs** after substantial work, always as `mode: "background"`. Never blocks.
+1. **One accountable owner** — select exactly one primary specialist for each work item.
+2. **Bounded collaboration** — request input only from specialists whose domain is materially needed.
 3. **Quick facts → coordinator answers directly.** Don't spawn an agent for "what port does the server run on?"
-4. **When two agents could handle it**, pick the one whose domain is the primary concern.
-5. **"Team, ..." → fan-out.** Spawn all relevant agents in parallel as `mode: "background"`.
-6. **Anticipate downstream work.** If a feature is being built, spawn the tester to write test cases from requirements simultaneously.
+4. **When two agents could handle it**, pick the one whose domain is the primary deliverable.
+5. **Split only independent deliverables.** Do not fan out multiple owners over the same artifact.
+6. **Scribe is decision-only.** Spawn Scribe only when accepted durable decisions require merging.
 7. **Issue-labeled work** — when a `squad:{member}` label is applied to an issue, route to that member. The Lead handles all `squad` (base label) triage.
+8. **Review and escalation** — apply `.squad/governance.md` when present; otherwise use the repository review requirements.

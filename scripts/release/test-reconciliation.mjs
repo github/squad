@@ -74,6 +74,20 @@ export const CATEGORY_RULES = Object.freeze([
     runsOn: 'win32',
     reason: "it.runIf(process.platform === 'win32'): Windows-only 8.3 short path storage root",
   },
+  ...[
+    'starts npx from PATH with the arguments that squad init writes',
+    'passes every argument unchanged to a command on PATH',
+    'passes every argument unchanged to a path with a space',
+    'passes every argument unchanged to a relative path with forward slashes',
+    'passes every argument unchanged to a command that starts with @',
+    'ignores an npx.cmd in the checkout',
+  ].map((title) => ({
+    category: 'env-gated',
+    file: 'test/mcp-probe.test.ts',
+    title: `[platform: win32] ${title}`,
+    runsOn: 'win32',
+    reason: "describe.runIf(process.platform === 'win32'): Windows-only cmd.exe quoting for .cmd shims",
+  })),
   {
     category: 'env-gated',
     file: 'test/storage-provider.test.ts',
