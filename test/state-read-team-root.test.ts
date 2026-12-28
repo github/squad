@@ -58,6 +58,9 @@ function worktree(repo: string, config?: Record<string, unknown>): string {
   return wt;
 }
 
+/** A directory link; a junction on Windows, which needs no privilege. */
+const link = (target: string, at: string) => fs.symlinkSync(target, at, 'junction');
+
 async function call(startDir: string, name: string, args: Record<string, unknown>) {
   clearResolveSquadCache();
   const out: Rpc[] = [];
@@ -71,8 +74,9 @@ const KEY = 'agents/dallas/history.md';
 // A fixed text, so no refusal names a path or says whether it exists; it says what to do next,
 // with a disk copy only where it's current (the local backend).
 const REFUSED = 'Not read: this squad_state server cannot confirm that it serves the team at that TEAM ROOT. ' +
-  'Check that TEAM ROOT is right. If that team keeps its state in files (its config.json has no stateBackend, ' +
-  `or "local" or "worktree"), read ${KEY} under its squad folder; otherwise don't use a disk copy: ask the coordinator for it.`;
+  'Check that TEAM ROOT is right. If that team keeps its state in files (its config.json, if it has one, ' +
+  'sets no `teamRoot` other than ".", no `stateLocation` of "external", and no `stateBackend` other than "local", ' +
+  `"worktree", "external" or "external-stub"), read ${KEY} under its squad folder; otherwise don't use a disk copy: ask the coordinator for it.`;
 
 describe('squad_state_read with teamRoot', () => {
   it('reads as before when the TEAM ROOT is the served team, as the root or its .squad folder, or none is given', async () => {
@@ -156,6 +160,74 @@ describe('squad_state_read with teamRoot', () => {
     expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: wt })).toEqual(served);
     expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: path.join(wt, '.ai-team') })).toEqual(served);
   }, 60_000);
+
+  // On a git backend the state is in a repository's refs, so a squad dir alone proves nothing.
+  it.each(['orphan', 'two-layer'])('%s: refuses another repository whose .squad is a link to the served one', async backend => {
+    const a = team('a', backend);
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas in A\n' });
+    const b = path.join(tmp, 'b');
+    fs.mkdirSync(b);
+    git(b, 'init', '-q', '-b', 'main');
+    link(path.join(a, '.squad'), path.join(b, '.squad'));
+    for (const teamRoot of [b, path.join(b, '.squad')]) {
+      expect(await call(a, 'squad_state_read', { key: KEY, teamRoot })).toEqual({ text: REFUSED, isError: true });
+    }
+    // And the other way round: a server started in B keeps its state in B's refs, not A's.
+    expect(await call(b, 'squad_state_read', { key: KEY, teamRoot: a })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
+
+  it('refuses a worktree whose .squad is a link to another team', async () => {
+    const a = team('a', 'orphan');
+    const b = team('b', 'orphan');
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas in A\n' });
+    const wt = worktree(a);
+    fs.rmSync(path.join(wt, '.squad'), { recursive: true });
+    link(path.join(b, '.squad'), path.join(wt, '.squad'));
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: wt })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
+
+  it('refuses a nested repository at the served path inside a worktree', async () => {
+    const mono = path.join(tmp, 'mono');
+    const api = path.join(mono, 'packages', 'api');
+    fs.mkdirSync(path.join(api, '.squad'), { recursive: true });
+    git(mono, 'init', '-q', '-b', 'main');
+    git(mono, 'config', 'user.name', 'Test');
+    git(mono, 'config', 'user.email', 'test@example.com');
+    writeConfig(api, { stateBackend: 'orphan' });
+    git(mono, 'add', '-A');
+    git(mono, 'commit', '-q', '-m', 'init');
+    await call(api, 'squad_state_write', { key: KEY, content: '# Dallas on squad-state\n' });
+    const nested = path.join(worktree(mono), 'packages', 'api');
+    git(nested, 'init', '-q', '-b', 'main');
+    expect(await call(api, 'squad_state_read', { key: KEY, teamRoot: nested })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
+
+  it('refuses a registered worktree path that now holds another repository', async () => {
+    const a = team('a', 'orphan');
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas in A\n' });
+    const wt = worktree(a);
+    fs.rmSync(path.join(wt, '.git'));
+    git(wt, 'init', '-q', '-b', 'main');
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: wt })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
+
+  it('serves a linked team whose files sit directly in its root, with no .squad folder', async () => {
+    const project = team('project', 'local');
+    const shared = path.join(tmp, 'shared-team');
+    fs.mkdirSync(shared);
+    fs.writeFileSync(path.join(shared, 'team.md'), '# Team\n');
+    writeConfig(project, { teamRoot: shared });
+    await call(project, 'squad_state_write', { key: KEY, content: '# Dallas, shared\n' });
+    expect(await call(project, 'squad_state_read', { key: KEY, teamRoot: shared })).toEqual({ text: '# Dallas, shared\n', isError: false });
+  });
+
+  it('takes .SQUAD as the squad folder exactly when the file system does', async () => {
+    const a = team('a', 'local');
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas in A\n' });
+    const upper = path.join(a, '.SQUAD');
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: upper }))
+      .toEqual(fs.existsSync(upper) ? { text: '# Dallas in A\n', isError: false } : { text: REFUSED, isError: true });
+  });
 
   it('serves the same subfolder squad in another worktree of a monorepo, and nothing else there', async () => {
     const mono = path.join(tmp, 'mono');

@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseCharterMarkdown } from '../../agents/charter-compiler.js';
 import { VALID_REASONING_EFFORTS } from '../../config/models.js';
+import { FILE_STATE_CONFIG } from '../../config/file-state.js';
 import type { ClientContext, ProjectionFile } from './types.js';
 import { readContained } from './safe-path.js';
 
@@ -232,9 +233,9 @@ export function renderClaudeMember(
       ? `Before you start, read your charter at \`${charterPath}\`, and read your history with \`squad_state_read\` ` +
         `(key \`agents/${id}/history.md\`, and \`teamRoot\` set to the TEAM ROOT if the spawn prompt gives one), ` +
         `which serves the team's state backend. If that tool is unavailable or can't confirm your TEAM ROOT, read ` +
-        `\`${historyPath}\` only when the team keeps its state in files (its \`${squadDir}/config.json\` has no ` +
-        `\`stateBackend\`, or \`"local"\` or its old name \`"worktree"\`); otherwise work from the spawn prompt and say ` +
-        `your history wasn't available. ` +
+        `\`${historyPath}\` only when the team keeps its state in files (${FILE_STATE_CONFIG}); otherwise work from the ` +
+        `spawn prompt and say your history wasn't available. If it answers that the key is not found, you have no ` +
+        `recorded history yet: continue without it. ` +
         `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `
       : `Before you start, read your charter at \`${charterPath}\` and your history at \`${historyPath}\`. ` +
         `If the spawn prompt gives a TEAM ROOT, resolve these paths under it instead. `;

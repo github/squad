@@ -22,6 +22,7 @@ import { FSStorageProvider } from '../storage/fs-storage-provider.js';
 import { StateKeyConflictError, StateBackendUncertaintyError } from '../storage/storage-error.js';
 import type { SquadState } from '../state/squad-state.js';
 import { validateStateKey } from '../state-backend.js';
+import { FILE_STATE_CONFIG } from '../config/file-state.js';
 import { spawnParallel, type FanOutDependencies } from '../coordinator/fan-out.js';
 import { LocalMemoryStore, parseMemoryClass, UnknownMemoryClassError, type CopilotMemoryProviderClient, type MemoryClass } from '../memory/index.js';
 import { resolveUpstreams, buildEffectiveUpstreamContext, formatUpstreamReport } from '../upstream/resolver.js';
@@ -113,29 +114,76 @@ function configuredLocalBackend(squadDir: string): string | undefined {
   return backend === 'git-notes' ? 'two-layer' : backend === 'worktree' ? 'local' : backend;
 }
 
+/** Whether a path's last segment names a squad dir, on the file system's own terms about case. */
+function namesSquadDir(p: string): boolean {
+  const name = path.basename(p);
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  return SQUAD_DIR_NAMES.includes(caseInsensitive ? name.toLowerCase() : name);
+}
+
+/**
+ * The canonical git common dir (the refs store) of the repository that holds `dir`, found from
+ * the nearest `.git` upwards. It reads only `.git` metadata: running git in a path the caller
+ * gave could execute what that repository's config names. Undefined when it can't be established.
+ */
+function repositoryIdentity(dir: string): string | undefined {
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    const dotGit = path.join(current, '.git');
+    if (fs.existsSync(dotGit)) {
+      try {
+        let gitDir = dotGit;
+        if (fs.statSync(dotGit).isFile()) {
+          const pointer = /^gitdir: (.+?)\r?\n?$/.exec(fs.readFileSync(dotGit, 'utf8'));
+          if (!pointer) return undefined;
+          gitDir = path.resolve(current, pointer[1]!);
+        }
+        // A linked worktree's git dir names the repository's shared one.
+        const commonFile = path.join(gitDir, 'commondir');
+        const common = fs.existsSync(commonFile)
+          ? path.resolve(gitDir, fs.readFileSync(commonFile, 'utf8').trim())
+          : gitDir;
+        return realDirectory(common);
+      } catch {
+        return undefined;
+      }
+    }
+    if (path.dirname(current) === current) return undefined;
+  }
+}
+
 /**
  * Whether `teamRoot` (a TEAM ROOT from a spawn prompt: the team root, or its squad dir) names the
- * team whose state this server reads (#2577 review). The comparison is between canonical squad
- * dirs, and it fails closed: only the served squad dir itself, or the squad dir at the same
- * relative path in another worktree of the served repository (a monorepo subfolder included)
- * whose own config selects the same git-ref backend and links no other team. Git runs only in
- * the served repository, never in the given path.
+ * team whose state this server reads (#2577 review). It fails closed. The squad dir must be the
+ * served one or, on a git-ref backend, the one at the same relative path in another worktree of
+ * `stateRepoRoot` whose own config selects the same backend and links no other team. On a git-ref
+ * backend the state is in a repository's refs, not in the squad dir, so the TEAM ROOT must also
+ * belong to that repository: a symlinked squad dir or a nested repository doesn't. Git runs only
+ * in `stateRepoRoot`, never in the given path.
  */
-function servesTeamRoot(squadRoot: string, backendName: string, teamRoot: string): boolean {
+function servesTeamRoot(squadRoot: string, backendName: string, stateRepoRoot: string | undefined, teamRoot: string): boolean {
   const given = path.resolve(teamRoot);
-  const requested = SQUAD_DIR_NAMES.includes(path.basename(given)) ? realDirectory(given) : activeSquadDir(given);
-  if (!requested) return false;
+  const givenDir = realDirectory(given);
+  if (!givenDir) return false;
   const served = realDirectory(squadRoot) ?? path.resolve(squadRoot);
-  if (sameDirectory(served, requested)) return true;
-  if (!GIT_REF_STATE_BACKENDS.has(backendName)) return false;
-  const worktrees = repositoryWorktrees(path.dirname(served));
+  // The served dir itself comes first: a team's files can sit directly in its root, with no .squad.
+  const namesSquad = namesSquadDir(given);
+  const requested = namesSquad || sameDirectory(served, givenDir) ? givenDir : activeSquadDir(givenDir);
+  if (!requested) return false;
+  const isServedDir = sameDirectory(served, requested);
+  if (!GIT_REF_STATE_BACKENDS.has(backendName)) return isServedDir;
+
+  const store = stateRepoRoot ? repositoryIdentity(stateRepoRoot) : undefined;
+  const teamDir = namesSquad ? realDirectory(path.dirname(given)) : givenDir;
+  const requestedStore = teamDir ? repositoryIdentity(teamDir) : undefined;
+  if (!store || !requestedStore || !sameDirectory(store, requestedStore)) return false;
+  if (isServedDir) return true;
+
+  const worktrees = repositoryWorktrees(stateRepoRoot!);
   const home = worktrees.filter((wt) => isWithin(wt, served)).sort((a, b) => b.length - a.length)[0];
   if (!home) return false;
+  // Both sides are canonical, so a squad dir reached through a link out of the worktree doesn't match.
   const relative = path.relative(home, served);
-  const sameSpot = worktrees.some((wt) => {
-    const candidate = realDirectory(path.join(wt, relative));
-    return candidate !== undefined && sameDirectory(candidate, requested);
-  });
+  const sameSpot = worktrees.some((wt) => sameDirectory(path.join(wt, relative), requested));
   return sameSpot && configuredLocalBackend(requested) === backendName;
 }
 
@@ -517,6 +565,7 @@ export class ToolRegistry {
    * is the project `.squad/`, not the shared team root the state tools operate on.
    */
   private upstreamDir: string;
+  private stateRepoRoot: string | undefined;
 
   constructor(
     squadRoot = '.squad',
@@ -527,6 +576,8 @@ export class ToolRegistry {
     hostInjectedCopilotAdapterClient?: CopilotMemoryProviderClient,
     options: {
       backendName?: string;
+      /** The repository whose refs hold the state on a git backend. Without it, `squad_state_read` confirms no `teamRoot` there. */
+      stateRepoRoot?: string;
       upstreamDir?: string;
       runtimeVersion?: string;
       cliVersion?: string;
@@ -544,6 +595,7 @@ export class ToolRegistry {
     this.cliVersion = options.cliVersion ?? 'unknown';
     this.launchMode = options.launchMode ?? 'embedded';
     this.upstreamDir = options.upstreamDir ?? squadRoot;
+    this.stateRepoRoot = options.stateRepoRoot;
     this.memoryStore = new LocalMemoryStore(storage, squadRoot, {
       rootKind: 'squad',
       hostInjectedCopilotAdapterClient,
@@ -910,12 +962,12 @@ export class ToolRegistry {
         try {
           const key = normalizeStateToolKey(args.key);
           const teamRoot = typeof args.teamRoot === 'string' ? args.teamRoot.trim() : '';
-          if (teamRoot && !servesTeamRoot(this.squadRoot, this.backendName, teamRoot)) {
+          if (teamRoot && !servesTeamRoot(this.squadRoot, this.backendName, this.stateRepoRoot, teamRoot)) {
             // No paths, and no hint whether the path exists: the caller already has its TEAM ROOT.
             // What to do next mirrors the member prompt: disk only where it's current.
             return {
               textResultForLlm: `${TEAM_ROOT_REFUSAL} Check that TEAM ROOT is right. If that team keeps its state in files ` +
-                `(its config.json has no stateBackend, or "local" or "worktree"), read ${key} under its squad folder; ` +
+                `(${FILE_STATE_CONFIG}), read ${key} under its squad folder; ` +
                 `otherwise don't use a disk copy: ask the coordinator for it.`,
               resultType: 'failure',
               error: 'TEAM ROOT not confirmed as the team this server serves',
