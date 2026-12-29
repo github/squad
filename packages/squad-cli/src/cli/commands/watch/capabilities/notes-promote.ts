@@ -14,6 +14,7 @@
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { FSStorageProvider, TwoLayerBackend } from '@bradygaster/squad-sdk';
+import { repoGitEnv } from '@bradygaster/squad-sdk/resolution';
 import { resolveStateTarget } from '../../../core/state-target.js';
 import type { WatchCapability, WatchContext, PreflightResult, CapabilityResult } from '../types.js';
 
@@ -42,7 +43,7 @@ function listSquadNotesRefs(repoRoot: string): string[] {
     const out = execFileSync(
       'git',
       ['for-each-ref', '--format=%(refname)', 'refs/notes/squad/'],
-      { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env: repoGitEnv(repoRoot), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
     return out
       .split('\n')
