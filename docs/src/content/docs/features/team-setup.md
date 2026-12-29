@@ -98,6 +98,9 @@ For most projects, Squad proposes:
 | **Frontend** | If React/Vue/Svelte/Angular detected |
 | **Backend** | If API routes, database code, or server framework detected |
 | **Scribe** | Always — decision logger |
+| **Ralph** | Always — work monitor |
+| **Rai** | New squads — Responsible AI reviewer; existing squads [opt in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster) |
+| **Fact Checker** | New squads — verification and Devil's Advocate; existing squads [opt in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster) |
 
 ## Upgrade vs. Init
 

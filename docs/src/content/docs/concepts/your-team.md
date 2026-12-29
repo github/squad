@@ -59,6 +59,9 @@ graph LR
 | **Frontend** | If React/Vue/Svelte/Angular detected |
 | **Backend** | If API routes, database code, or server framework detected |
 | **Scribe** | Always — silent decision logger |
+| **Ralph** | Always — work monitor |
+| **Rai** | New squads — Responsible AI reviewer; existing squads [opt in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster) |
+| **Fact Checker** | New squads — verification and Devil's Advocate; existing squads [opt in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster) |
 
 ---
 ## Human Team Members
@@ -184,7 +187,7 @@ Running `init` on an existing Squad repo automatically offers upgrade mode.
 Before running `squad init`, think through these decisions. Squad will scan your repo and propose a team — having answers ready makes setup faster.
 - **What does your project do?** Have a 1–2 sentence description of the language, stack, and purpose ready — Squad uses this to pick roles
 - **What roles do you need?** The [default composition](#default-team-composition) covers common cases, or let Squad propose custom roles based on your repo
-- **How many agents?** Typical teams are 3–7 agents. Scribe (memory) is always included
+- **How many agents?** Typical teams are 3–7 agents. Scribe (memory) and Ralph (work monitor) are always included; new squads also include Rai and Fact Checker, which existing squads add with an [explicit opt-in](../scenarios/upgrading.md#opting-optional-built-ins-into-the-roster)
 - **Will humans join the team?** [Human members](#human-team-members) can serve as reviewers or domain experts alongside AI agents
 - **Will @copilot participate?** The GitHub Copilot coding agent can pick up approved issues in the background — see [Agent anatomy](#agent-anatomy)
 - **How will you track work?** GitHub Issues with `squad:{member}` labels, or conversational tasking via named prompts
