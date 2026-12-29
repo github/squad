@@ -39,6 +39,8 @@ export function assertTrackedWorktreeUnchanged(cwd: string, before: TrackedWorkt
 
   const files = [...new Set([...before.files, ...after.files])].sort();
   const headChanged = before.head !== after.head ? '\n  HEAD changed during the test run.' : '';
+  console.error('DIAG-BEFORE-DIFF-START\n' + before.diff.toString('utf8').slice(0, 20000) + '\nDIAG-BEFORE-DIFF-END');
+  console.error('DIAG-AFTER-DIFF-START\n' + after.diff.toString('utf8').slice(0, 20000) + '\nDIAG-AFTER-DIFF-END');
   throw new Error(
     `Tests changed tracked files in the working tree:${headChanged}\n${files.map(file => `  ${file}`).join('\n')}`,
   );
