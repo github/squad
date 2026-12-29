@@ -258,29 +258,26 @@ Keep every change as small and focused as the task requires. Incidental formatti
 
 This does not present as an error. A CRLF shebang survives Vite's shebang stripping as a bare `#`, the module fails to parse, and every vitest suite importing it reports **`no tests`** — a zero that reads as green (#1788).
 
-If `squad doctor` reports `working tree line endings — N ... still have CRLF on disk`, run:
-
-```bash
-npm run fix:crlf
-```
-
-Then confirm — `squad doctor` re-runs the same check the repair is scoped to:
-
-```bash
-squad doctor
-```
-
-To inspect the raw state, list every tracked path and its line endings:
+If `squad doctor` reports CRLF in LF-pinned working files, inspect the files from
+the directory where you ran Doctor:
 
 ```bash
 git ls-files --eol
 ```
 
-Every entry whose `attr` includes `eol=lf` should read `w/lf`. Don't scope that to `"*.mjs"` — `.mjs` is simply where the symptom is loudest, but the pin (and the doctor check) covers every path `.gitattributes` pins, so an `*.mjs` filter can report all-clear while a pinned file elsewhere is still CRLF.
+For entries whose `attr/` field includes `eol=lf` and whose working-tree field is
+`w/crlf` or `w/mixed`, open the working copy in your editor. Change its line
+endings to LF and save it with your existing edits intact. Leave the Git index
+alone so that any staged edits stay staged separately from your working changes.
 
-The repair rewrites the affected files from the index with `git checkout-index -f`. It is safe: it only touches paths git reports as having **no content difference** from the index, and it skips (never overwrites) any file with real uncommitted edits. `git checkout -- <path>` is *not* a substitute — in this state the file is content-clean, so git has nothing to restore and the command can silently no-op.
+Re-run Doctor to verify the files on disk:
 
-Do **not** fix this with `git add --renormalize .`. That rewrites the index — the opposite side of the defect — and in this repo it would sweep nearly every CRLF-storing `.ts` blob into a single line-ending churn commit. `.gitattributes` documents that exclusion deliberately. This is a local repair that should produce no commit at all.
+```bash
+squad doctor
+```
+
+Use the working-tree field from `git ls-files --eol` to verify individual
+files. Git can report a clean status even while an LF-pinned file contains CRLF.
 
 ## Documentation
 
