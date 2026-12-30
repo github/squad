@@ -610,15 +610,18 @@ export class GitNotesBackend implements StateBackend {
     // Recovery, not deletion: the notes ref is a commit history, so earlier versions survive. The
     // newest readable one isn't necessarily complete (before #1211 a write after damage kept only its
     // own key), and for a mirror it can bring back deleted keys, so point at the script that knows both.
-    const mirrored = this.mirrorOf !== undefined
-      && gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.mirrorOf}`], this.cwd) !== null;
-    const hint = (mirrored
-      ? `This ref only mirrors the '${this.mirrorOf}' branch, which still holds the full state. `
-      : `The notes history (git log refs/notes/${this.ref}) still holds earlier versions. `) +
-      `Stop Squad sessions and sync hooks in ${this.cwd}, then run the repair script from "Inspecting State" there: ` +
-      `${STATE_REPAIR_GUIDE}. It ${mirrored ? `rebuilds the note from '${this.mirrorOf}'` : 'rebuilds the note from its readable versions'} ` +
-      `and backs up the ref first. Don't put back an older version by hand: it can lack entries or bring back deleted ones. ` +
-      `If the ref was pushed, push the repaired ref before the next squad sync.`;
+    // Built only for an error: it asks git whether the mirrored branch exists.
+    const hint = (): string => {
+      const mirrored = this.mirrorOf !== undefined
+        && gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.mirrorOf}`], this.cwd) !== null;
+      return (mirrored
+        ? `This ref only mirrors the '${this.mirrorOf}' branch, which still holds the full state. `
+        : `The notes history (git log refs/notes/${this.ref}) still holds earlier versions. `) +
+        `Stop Squad sessions and sync hooks in ${this.cwd}, then run the repair script from "Inspecting State" there: ` +
+        `${STATE_REPAIR_GUIDE}. It ${mirrored ? `rebuilds the note from '${this.mirrorOf}'` : 'rebuilds the note from its readable versions'} ` +
+        `and backs up the ref first. Don't put back an older version by hand: it can lack entries or bring back deleted ones. ` +
+        `If the ref was pushed, push the repaired ref before the next squad sync.`;
+    };
     const raw = gitExecMaybeMissing(['show', `${refSha}:${anchor}`], this.cwd, false);
     if (raw === null) {
       // No note on the anchor. That is empty state only if the notes tree is empty too: in a
@@ -632,7 +635,7 @@ export class GitNotesBackend implements StateBackend {
         // Git ran and couldn't read the tree. Anything else (git didn't start, no permission) is an
         // ordinary failure, not damaged state, and restoring a note wouldn't fix it.
         if (!(err instanceof GitExecError) || !err.stderr.trim() || /permission denied/i.test(err.stderr)) throw err;
-        throw new StateBackendCorruptionError(location, `the ref's notes tree can't be read (${gitFailureSummary(err)})`, hint, { cause: err });
+        throw new StateBackendCorruptionError(location, `the ref's notes tree can't be read (${gitFailureSummary(err)})`, hint(), { cause: err });
       }
       if (!notes) return Object.create(null) as Record<string, string>;
       const shallow = gitExecMaybeMissing(['rev-parse', '--is-shallow-repository'], this.cwd) === 'true';
@@ -642,7 +645,7 @@ export class GitNotesBackend implements StateBackend {
         throw new StateBackendCorruptionError(location, 'this is a shallow clone, so its root commit may not be the one the note is on',
           `Fetch the full history first ("git fetch --unshallow" in ${this.cwd}).`);
       }
-      throw new StateBackendCorruptionError(location, 'the ref has notes, but none Squad can read on the root commit', hint);
+      throw new StateBackendCorruptionError(location, 'the ref has notes, but none Squad can read on the root commit', hint());
     }
     // Anything else must be the JSON object this backend writes. Reading it as empty
     // would make mutateBlob() save only the new key and drop every other entry (#1211).
@@ -651,16 +654,16 @@ export class GitNotesBackend implements StateBackend {
       parsed = JSON.parse(raw);
     } catch {
       // A fixed reason: JSON.parse messages quote part of the input, which would leak stored state.
-      throw new StateBackendCorruptionError(location, 'the note is not valid JSON', hint);
+      throw new StateBackendCorruptionError(location, 'the note is not valid JSON', hint());
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new StateBackendCorruptionError(location, 'the note is not a JSON object', hint);
+      throw new StateBackendCorruptionError(location, 'the note is not a JSON object', hint());
     }
     // Counts only: an unreadable note's keys are stored text too, and the error reaches warnings.
     const entries = Object.values(parsed);
     const notStrings = entries.filter(value => typeof value !== 'string').length;
     if (notStrings > 0) {
-      throw new StateBackendCorruptionError(location, `${notStrings} of ${entries.length} entries are not strings`, hint);
+      throw new StateBackendCorruptionError(location, `${notStrings} of ${entries.length} entries are not strings`, hint());
     }
     return Object.assign(Object.create(null), parsed) as Record<string, string>;
   }
@@ -1460,6 +1463,10 @@ export class TwoLayerBackend implements StateBackend {
    * - If orphan createIfAbsent succeeds but notes disagrees (reports conflict or
    *   any other error) → {@link StateBackendUncertaintyError}. The caller must
    *   NOT assume success and should investigate before retrying.
+   * - The value is on orphan by then. So while the notes copy is damaged, every
+   *   create throws this after storing the value, and a retry reports a
+   *   {@link StateKeyConflictError} on the caller's own key. Repairing the notes
+   *   (see {@link StateBackendCorruptionError}) ends it.
    *
    * Rationale: a two-layer disagreement indicates stale cross-layer state that
    * cannot be resolved without manual inspection. Silently returning success
