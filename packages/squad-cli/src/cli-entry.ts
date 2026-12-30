@@ -45,9 +45,14 @@ const Module = require('node:module');
 
 const _origResolveFilename = Module._resolveFilename;
 Module._resolveFilename = function (request: string, parent: unknown, isMain: boolean, options?: unknown) {
-  // Intercept the broken import: 'vscode-jsonrpc/node' → 'vscode-jsonrpc/node.js'
+  // vscode-jsonrpc 9.x/10.x export './node' but not './node.js', so only fall
+  // back to the '.js' form when the extensionless request fails (8.x) (#2415).
   if (request === 'vscode-jsonrpc/node') {
-    request = 'vscode-jsonrpc/node.js';
+    try {
+      return _origResolveFilename.call(this, request, parent, isMain, options);
+    } catch {
+      request = 'vscode-jsonrpc/node.js';
+    }
   }
   return _origResolveFilename.call(this, request, parent, isMain, options);
 };

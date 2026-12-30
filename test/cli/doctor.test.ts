@@ -654,6 +654,26 @@ describe('squad doctor', () => {
     expect(sdkCheck?.message).toContain('expected for global installs');
   });
 
+  it('copilot-sdk session.js check follows the nested vscode-jsonrpc 10 exports map (#2415)', async () => {
+    await scaffold(TEST_ROOT);
+    const sdkDir = join(TEST_ROOT, 'node_modules', '@github', 'copilot-sdk');
+    await mkdir(join(sdkDir, 'dist'), { recursive: true });
+    await mkdir(join(sdkDir, 'node_modules', 'vscode-jsonrpc'), { recursive: true });
+    await writeFile(
+      join(sdkDir, 'node_modules', 'vscode-jsonrpc', 'package.json'),
+      JSON.stringify({ name: 'vscode-jsonrpc', version: '10.0.0', exports: { './node': { node: './lib/node/main.js' } } }),
+    );
+    const sessionPath = join(sdkDir, 'dist', 'session.js');
+    const sessionCheck = async () =>
+      (await runDoctor(TEST_ROOT)).find((c: DoctorCheck) => c.name === 'copilot-sdk session.js ESM patch');
+
+    await writeFile(sessionPath, 'import { x } from "vscode-jsonrpc/node";\n');
+    expect((await sessionCheck())?.status).toBe('pass');
+
+    await writeFile(sessionPath, 'import { x } from "vscode-jsonrpc/node.js";\n');
+    expect((await sessionCheck())?.status).toBe('fail');
+  });
+
   it('absolute teamRoot warning includes "Edit .squad/config.json"', async () => {
     await scaffold(TEST_ROOT);
     const abs = process.platform === 'win32' ? 'C:\\some\\absolute\\path' : '/some/absolute/path';
