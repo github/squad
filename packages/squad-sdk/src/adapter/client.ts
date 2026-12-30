@@ -10,7 +10,7 @@
 import { CopilotClient, RuntimeConnection } from "@github/copilot-sdk";
 import { trace, SpanStatusCode } from '../runtime/otel-api.js';
 import { recordSessionCreated, recordSessionClosed, recordSessionError, recordTokenUsage } from '../runtime/otel-metrics.js';
-import { estimateCost } from '../config/models.js';
+import { estimateCost, VALID_REASONING_EFFORTS } from '../config/models.js';
 import type { EventBus } from '../runtime/event-bus.js';
 import type { UsageEvent } from '../runtime/streaming.js';
 import type { 
@@ -27,9 +27,16 @@ import type {
   SquadClientEventType,
   SquadClientEvent,
   SquadClientEventHandler,
+  SquadReasoningEffort,
 } from "./types.js";
 
 const tracer = trace.getTracer('squad-sdk');
+
+// The runtime reports reasoning efforts as open strings; levels Squad does not
+// recognize are dropped so SquadModelInfo only advertises values it can honor.
+function isSquadReasoningEffort(value: unknown): value is SquadReasoningEffort {
+  return typeof value === 'string' && (VALID_REASONING_EFFORTS as readonly string[]).includes(value);
+}
 
 // ============================================================================
 // Tool Name Normalization
@@ -886,8 +893,10 @@ export class SquadClient {
         capabilities: m.capabilities,
         policy: m.policy,
         billing: m.billing,
-        supportedReasoningEfforts: m.supportedReasoningEfforts,
-        defaultReasoningEffort: m.defaultReasoningEffort,
+        supportedReasoningEfforts: m.supportedReasoningEfforts?.filter(isSquadReasoningEffort),
+        defaultReasoningEffort: isSquadReasoningEffort(m.defaultReasoningEffort)
+          ? m.defaultReasoningEffort
+          : undefined,
         // Infer context-tier support from billing: models that publish a
         // long-context token-price schedule support the 1M window. The
         // runtime does not expose supported tiers directly, so presence of

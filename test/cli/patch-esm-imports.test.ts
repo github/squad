@@ -122,6 +122,86 @@ describe('patch-esm-imports — all-roots patching (#1190)', () => {
   });
 });
 
+const JSONRPC_10_PKG = JSON.stringify(
+  {
+    name: 'vscode-jsonrpc',
+    version: '10.0.0',
+    main: './lib/node/main.js',
+    exports: {
+      '.': { types: './lib/common/api.d.ts', default: './lib/common/api.js' },
+      './node': { types: './lib/node/main.d.ts', node: './lib/node/main.js' },
+      './browser': { types: './lib/browser/main.d.ts', browser: './lib/browser/main.js' },
+    },
+  },
+  null,
+  2,
+);
+
+describe('patch-esm-imports — vscode-jsonrpc with an exports map (#2415)', () => {
+  let patcher: PatcherModule;
+
+  beforeEach(async () => {
+    patcher = await import(SCRIPT_URL) as PatcherModule;
+    if (existsSync(TEST_ROOT)) {
+      await rm(TEST_ROOT, { recursive: true, force: true });
+    }
+    await mkdir(TEST_ROOT, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(TEST_ROOT, { recursive: true, force: true });
+  });
+
+  // copilot-sdk >=1.0.29 layout: vscode-jsonrpc 10 nested under the SDK,
+  // the CLI's own 9.x/10.x copy hoisted.
+  async function writeNested10Layout(root: string): Promise<{ nestedPkg: string; hoistedPkg: string }> {
+    const nestedPkg = await writeJsonrpcPkg(join(root, '@github', 'copilot-sdk', 'node_modules'), JSONRPC_10_PKG);
+    const hoistedPkg = await writeJsonrpcPkg(root, JSONRPC_10_PKG);
+    return { nestedPkg, hoistedPkg };
+  }
+
+  it('leaves the extensionless import and shipped exports maps alone', async () => {
+    const root = join(TEST_ROOT, 'node_modules');
+    const { nestedPkg, hoistedPkg } = await writeNested10Layout(root);
+    const sessionPath = await writeSessionJs(root, BROKEN_SESSION_JS);
+
+    expect(patcher.patchVscodeJsonrpcExports([root])).toBe(false);
+    expect(patcher.patchCopilotSdkSessionJs([root])).toBe(false);
+
+    expect(await readFile(sessionPath, 'utf-8')).toBe(BROKEN_SESSION_JS);
+    expect(JSON.parse(await readFile(nestedPkg, 'utf-8'))).toEqual(JSON.parse(JSONRPC_10_PKG));
+    expect(JSON.parse(await readFile(hoistedPkg, 'utf-8'))).toEqual(JSON.parse(JSONRPC_10_PKG));
+  });
+
+  it('undoes an earlier .js rewrite when the nested copy does not export ./node.js', async () => {
+    const root = join(TEST_ROOT, 'node_modules');
+    // Hoisted copy is a patched 8.x; the nested 10.x copy is what session.js resolves.
+    await writeJsonrpcPkg(root, PATCHED_JSONRPC_PKG);
+    await writeJsonrpcPkg(join(root, '@github', 'copilot-sdk', 'node_modules'), JSONRPC_10_PKG);
+    const sessionPath = await writeSessionJs(root, 'import { x } from "vscode-jsonrpc/node.js";\n');
+
+    expect(patcher.patchCopilotSdkSessionJs([root])).toBe(true);
+
+    const session = await readFile(sessionPath, 'utf-8');
+    expect(session).toContain('from "vscode-jsonrpc/node"');
+    expect(session).not.toContain('vscode-jsonrpc/node.js');
+    expect(patcher.patchCopilotSdkSessionJs([root])).toBe(false);
+  });
+
+  it('adds the exports map to a nested 8.x copy that has none', async () => {
+    const root = join(TEST_ROOT, 'node_modules');
+    const nestedPkg = await writeJsonrpcPkg(join(root, '@github', 'copilot-sdk', 'node_modules'), UNPATCHED_JSONRPC_PKG);
+    const sessionPath = await writeSessionJs(root, BROKEN_SESSION_JS);
+
+    expect(patcher.patchVscodeJsonrpcExports([root])).toBe(true);
+    expect(patcher.patchCopilotSdkSessionJs([root])).toBe(true);
+
+    const pkg = JSON.parse(await readFile(nestedPkg, 'utf-8')) as { exports?: Record<string, unknown> };
+    expect(pkg.exports?.['./node.js']).toBeDefined();
+    expect(await readFile(sessionPath, 'utf-8')).toContain('vscode-jsonrpc/node.js');
+  });
+});
+
 describe('ensureEsmImportsPatched — squad upgrade wiring (#1190)', () => {
   beforeEach(async () => {
     if (existsSync(TEST_ROOT)) {

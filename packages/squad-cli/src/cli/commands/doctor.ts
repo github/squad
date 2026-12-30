@@ -529,8 +529,28 @@ function checkVscodeJsonrpcExports(cwd: string): DoctorCheck {
 }
 
 /**
- * Check that @github/copilot-sdk session.js has the .js extension fix
- * on its vscode-jsonrpc/node import (defense-in-depth behind the exports patch).
+ * True when the vscode-jsonrpc copy resolved from `sdkDir` (nested first, then
+ * hoisted) ships an exports map without './node.js', as 9.x and 10.x do (#2415).
+ */
+function jsonrpcRejectsNodeJsSubpath(sdkDir: string): boolean {
+  let dir = sdkDir;
+  for (;;) {
+    const pkgPath = path.join(dir, 'node_modules', 'vscode-jsonrpc', 'package.json');
+    if (fileExists(pkgPath)) {
+      const pkg = tryReadJson(pkgPath) as Record<string, unknown> | undefined;
+      const exports = pkg?.['exports'];
+      return !!exports && typeof exports === 'object' && !(exports as Record<string, unknown>)['./node.js'];
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
+/**
+ * Check that @github/copilot-sdk session.js imports vscode-jsonrpc/node in a
+ * form the resolved vscode-jsonrpc accepts: '.js' for 8.x (#449, defense-in-depth
+ * behind the exports patch), extensionless for 9.x/10.x exports maps (#2415).
  */
 function checkCopilotSdkSessionPatch(cwd: string): DoctorCheck {
   const possiblePaths = [
@@ -543,6 +563,22 @@ function checkCopilotSdkSessionPatch(cwd: string): DoctorCheck {
 
     try {
       const content = storage.readSync(sessionPath) ?? '';
+      const sdkDir = path.dirname(path.dirname(sessionPath));
+
+      if (jsonrpcRejectsNodeJsSubpath(sdkDir)) {
+        if (/from\s+["']vscode-jsonrpc\/node\.js["']/.test(content)) {
+          return {
+            name: 'copilot-sdk session.js ESM patch',
+            status: 'fail',
+            message: 'session.js imports vscode-jsonrpc/node.js, which the installed vscode-jsonrpc does not export — run postinstall (see #2415)',
+          };
+        }
+        return {
+          name: 'copilot-sdk session.js ESM patch',
+          status: 'pass',
+          message: 'session.js uses vscode-jsonrpc/node, exported by the installed vscode-jsonrpc',
+        };
+      }
 
       if (/from\s+["']vscode-jsonrpc\/node["']/.test(content)) {
         return {
