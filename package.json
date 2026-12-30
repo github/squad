@@ -24,6 +24,7 @@
     "verify:team-isolation": "node scripts/verify-team-isolation.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:cjs": "node scripts/run-cjs-tests.mjs",
     "bench": "node scripts/run-benchmarks.mjs",
     "experiment:memory-value": "node scripts/measure-memory-value.mjs",
     "experiment:real-cli-ab": "node scripts/real-cli-ab.js",

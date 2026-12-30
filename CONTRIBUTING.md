@@ -91,6 +91,8 @@ npm install
 
 npm workspaces automatically links local packages. `@bradygaster/squad-cli` can import from `@bradygaster/squad-sdk` without publishing.
 
+CI installs with `npm ci` from the committed root `package-lock.json` and doesn't repair it. If CI fails because `package.json` and `package-lock.json` are out of sync, for example after editing a dependency in `packages/squad-cli/package.json` or `packages/squad-sdk/package.json`, run `npm install` at the repository root (not inside `packages/*`), then commit the updated `package-lock.json`. To reproduce CI's install locally, run `npm ci`.
+
 ### 2. Build
 
 ```bash

@@ -345,6 +345,27 @@ describe('squad upgrade: idempotent, backed up, dry-run writes nothing (#2297, #
     expect(after.files['.squad/templates/retired-dir/old.md']).toBeUndefined();
   });
 
+  it('upgrade leaves an existing .squad/templates/casting/ pool alone after Squad stops shipping it (#1972)', async () => {
+    const castingDir = join(TEST_ROOT, '.squad', 'templates', 'casting');
+    expect(existsSync(castingDir)).toBe(false);
+
+    // Simulate a project initialized before #1972: the pool was shipped verbatim and recorded in the manifest.
+    const pool = '[\n    "Fry",\n    "Leela",\n    "Bender"\n]\n';
+    mkdirSync(castingDir, { recursive: true });
+    writeFileSync(join(castingDir, 'Futurama.json'), pool);
+    writeFileSync(join(castingDir, 'MyUniverse.json'), '["Custom"]\n');
+    const manifestPath = join(TEST_ROOT, ...SHIPPED_MANIFEST_RELATIVE_PATH.split('/'));
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest.files['.squad/templates/casting/Futurama.json'] = contentHash(pool);
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    const before = snapshot(castingDir);
+
+    const result = await runUpgrade(TEST_ROOT);
+
+    expect(diffSnapshots(before, snapshot(castingDir))).toEqual([]);
+    expect(result.filesUpdated.filter(f => f.includes('templates/casting/'))).toEqual([]);
+  });
+
   it('removes stale .copilot/skills copies that are provably Squad-shipped and keeps user skills (#2047, #2232)', async () => {
     const legacy = join(TEST_ROOT, '.copilot', 'skills');
     // A shipped-but-not-manifest skill copied verbatim from the templates mirror → stale Squad copy.
