@@ -60,8 +60,8 @@ const retiredInDocs = [
   /Memory, decisions, session logs/i,
   /Scribe \/ Logger/i,
   /\bScribe\b.*\b(?:decision|session) logger\b/i,
-  // A status line: `📋 Scribe — logging session`. `(silent)` is the roster form.
-  /📋\s*Scribe\s+—\s+(?!\(silent\)|merg)/,
+  // A status line: `📋 Scribe — logging session`, with or without `(model)`. `(silent)` is the roster form.
+  /📋\s*Scribe\s+(?:\([^)]*\)\s+)?—\s+(?!\(silent\)|merg)/,
   /\(scribe\)\W+logging/i,
   /^> Scribe, (?!merge\b)/,
   /\bask Scribe\b/i,
@@ -147,6 +147,7 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
       '📋  Scribe   — (silent)      Memory, decisions, session logs',
       '📋 Scribe  — logging session',
       '📋 Scribe — archiving old decisions',
+      '📋 Scribe (claude-haiku-5.5 · task-auto) — logging session — mechanical task → fast tier',
       '| Scribe / Logger | Fast | Mechanical file ops |',
       '| **Scribe** | Always — silent decision logger |',
       '- Kobayashi (scribe) → logging everything',
@@ -156,6 +157,7 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
     for (const line of [
       '📋  Scribe   — (silent)      Durable decision merging',
       '📋 Scribe — merged decision',
+      '📋 Scribe (claude-haiku-5.5 · task-auto) — merging decisions — mechanical task → fast tier',
       '> Scribe, merge pending decisions',
       'The Scribe is a silent agent that merges accepted decisions. It does not write session logs or agent histories.',
     ]) expect(retiredInDocs.some((pattern) => pattern.test(line)), line).toBe(false);
