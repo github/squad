@@ -9,13 +9,13 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clearResolveSquadCache, resolveSquadState } from '../packages/squad-sdk/src/resolution.js';
-import { repoGitEnv } from '../packages/squad-sdk/src/git-env.js';
+import { markLinkedTeamRepo, repoGitEnv } from '../packages/squad-sdk/src/git-env.js';
 import { runSync } from '../packages/squad-cli/src/cli/commands/sync.js';
 import { runNotesPromote } from '../packages/squad-cli/src/cli/commands/notes.js';
 
 const LOCATION_VARS = [
   'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
-  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE',
+  'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_QUARANTINE_PATH',
 ];
 
 let root: string;
@@ -106,12 +106,14 @@ describe('a linked team\'s git calls ignore an inherited GIT_DIR (#2685)', () =>
     const worktree = join(root, 'project-wt');
     git(project, 'worktree', 'add', '-q', '-b', 'wt', worktree);
     const out = join(root, 'hook-env.json');
-    const hook = join(project, '.git', 'hooks', 'post-commit');
+    const hooks = join(root, 'hooks');
+    mkdirSync(hooks);
+    const hook = join(hooks, 'post-commit');
     const script = join(root, 'dump-env.cjs');
     writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.env))\n`);
     writeFileSync(hook, `#!/bin/sh\n"${process.execPath.replace(/\\/g, '/')}" "${script.replace(/\\/g, '/')}"\n`);
     chmodSync(hook, 0o755);
-    git(worktree, 'commit', '-q', '--allow-empty', '-m', 'run the hook');
+    git(worktree, '-c', `core.hooksPath=${hooks.replace(/\\/g, '/')}`, 'commit', '-q', '--allow-empty', '-m', 'run the hook');
     const exported = JSON.parse(execFileSync(process.execPath, ['-e', `process.stdout.write(require('fs').readFileSync(${JSON.stringify(out)}, 'utf8'))`], { encoding: 'utf-8' })) as Record<string, string>;
     expect(exported['GIT_DIR']).toBeTruthy();
 
@@ -130,6 +132,37 @@ describe('a linked team\'s git calls ignore an inherited GIT_DIR (#2685)', () =>
     enterProjectHook();
     await runNotesPromote(project, ['--dry-run']);
     expect(lines.join('\n')).toContain('squad/ripley');
+  });
+
+  it('state can be written while the project receives a push', () => {
+    const objects = join(project, '.git', 'objects', 'tmp_objdir-incoming-x');
+    mkdirSync(objects);
+    enterProjectHook();
+    vi.stubEnv('GIT_OBJECT_DIRECTORY', objects);
+    vi.stubEnv('GIT_QUARANTINE_PATH', objects);
+    resolveSquadState(project)!.backend.write('decisions.md', '# Decisions\n');
+    expect(git(team, 'show', 'squad-state:decisions.md')).toBe('# Decisions');
+  });
+
+  it('a write fails when the team repo disappears, instead of reaching another repository', () => {
+    initRepo(root); // a repository around both
+    const { backend } = resolveSquadState(project)!;
+    enterProjectHook();
+    rmSync(join(team, '.git'), { recursive: true, force: true });
+    expect(() => backend.write('decisions.md', '# Decisions\n')).toThrow();
+    expect(stateRefs(project)).toBe('');
+    expect(stateRefs(root)).toBe('');
+  });
+
+  it('without a linked team, the inherited variables still choose the repository', () => {
+    // GIT_DIR set on purpose, in a project that has a `.git` of its own.
+    writeFileSync(join(project, '.squad', 'config.json'), JSON.stringify({ version: 1, stateBackend: 'orphan' }));
+    const other = join(root, 'other');
+    initRepo(other);
+    vi.stubEnv('GIT_DIR', join(other, '.git'));
+    resolveSquadState(project)!.backend.write('decisions.md', '# Decisions\n');
+    expect(git(other, 'show', 'squad-state:decisions.md')).toBe('# Decisions');
+    expect(stateRefs(project)).toBe('');
   });
 
   it('a team dir without a repository is still refused', () => {
@@ -192,19 +225,19 @@ describe('repoGitEnv', () => {
   it('drops what relocates a repository and keeps the rest', () => {
     const env = Object.fromEntries(LOCATION_VARS.map((name) => [name, 'x']));
     const kept = { PATH: '/bin', GIT_SSH_COMMAND: 'ssh -i key', GIT_CONFIG_COUNT: '0', GIT_AUTHOR_NAME: 'A' };
-    expect(repoGitEnv(team, { ...env, ...kept })).toEqual(kept);
+    markLinkedTeamRepo(team);
+    expect(repoGitEnv(team, { ...env, ...kept })).toEqual({ ...kept, GIT_CEILING_DIRECTORIES: root });
   });
 
-  it('leaves the environment alone for a directory that is not a repository root', () => {
-    // GIT_DIR is then the only thing that says which repository is meant.
-    const bare = join(root, 'dotfiles');
-    mkdirSync(bare);
+  it('leaves the environment alone for any repository but a linked team\'s', () => {
     const env = { GIT_DIR: '/elsewhere/.git', PATH: '/bin' };
-    expect(repoGitEnv(bare, env)).toEqual(env);
+    expect(repoGitEnv(project, env)).toEqual(env);
   });
 
   it('matches names the way the platform does: in any case only on Windows', () => {
-    const expected = process.platform === 'win32' ? { Path: 'y' } : { Git_Dir: 'x', Path: 'y' };
+    markLinkedTeamRepo(team);
+    const ceiling = { GIT_CEILING_DIRECTORIES: root };
+    const expected = process.platform === 'win32' ? { Path: 'y', ...ceiling } : { Git_Dir: 'x', Path: 'y', ...ceiling };
     expect(repoGitEnv(team, { Git_Dir: 'x', Path: 'y' })).toEqual(expected);
   });
 });

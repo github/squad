@@ -22,6 +22,8 @@ const REPO_LOCATION_VARS = new Set([
   'GIT_IMPLICIT_WORK_TREE',
   'GIT_SHALLOW_FILE',
   'GIT_GRAFT_FILE',
+  // Set while receiving a push: git then refuses ref updates, in any repository.
+  'GIT_QUARANTINE_PATH',
 ]);
 
 /** `env` without the variables that point git at another repository. */
@@ -43,12 +45,22 @@ export function hasOwnGitEntry(dir: string): boolean {
   }
 }
 
+/** Repositories of linked teams, which are not the one this process was started for. */
+const linkedTeamRepos = new Set<string>();
+
+/** Marks `repo` as a linked team's repository. From then on, `repoGitEnv` isolates calls into it. */
+export function markLinkedTeamRepo(repo: string): void {
+  linkedTeamRepos.add(path.resolve(repo));
+}
+
 /**
- * The environment for a git command run with `repo` as its working directory, so that it acts on
- * that repository even inside a git hook of another one (#2685). When `repo` has no `.git` of its
- * own, the environment is left alone: an inherited GIT_DIR may be the only thing naming the
- * repository (a bare dotfiles setup, for example).
+ * The environment for a git command run with `repo` as its working directory. In a linked team's
+ * repository, git must act on that repository even inside a hook of another one (#2685), and must
+ * fail rather than find a repository further up when the team's own is gone. Everywhere else the
+ * environment is left alone: an inherited GIT_DIR or GIT_OBJECT_DIRECTORY is meant for that repository.
  */
 export function repoGitEnv(repo: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return hasOwnGitEntry(repo) ? withoutRepoLocation(env) : { ...env };
+  const dir = path.resolve(repo);
+  if (!linkedTeamRepos.has(dir)) return { ...env };
+  return { ...withoutRepoLocation(env), GIT_CEILING_DIRECTORIES: path.dirname(dir) };
 }
