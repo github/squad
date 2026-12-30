@@ -566,6 +566,7 @@ export class ToolRegistry {
    */
   private upstreamDir: string;
   private stateRepoRoot: string | undefined;
+  private teamSquadDir: string;
 
   constructor(
     squadRoot = '.squad',
@@ -578,6 +579,8 @@ export class ToolRegistry {
       backendName?: string;
       /** The repository whose refs hold the state on a git backend. Without it, `squad_state_read` confirms no `teamRoot` there. */
       stateRepoRoot?: string;
+      /** The team's own squad dir, which a `teamRoot` names, when externalized state makes `squadRoot` another directory. */
+      teamSquadDir?: string;
       upstreamDir?: string;
       runtimeVersion?: string;
       cliVersion?: string;
@@ -596,6 +599,7 @@ export class ToolRegistry {
     this.launchMode = options.launchMode ?? 'embedded';
     this.upstreamDir = options.upstreamDir ?? squadRoot;
     this.stateRepoRoot = options.stateRepoRoot;
+    this.teamSquadDir = options.teamSquadDir ?? squadRoot;
     this.memoryStore = new LocalMemoryStore(storage, squadRoot, {
       rootKind: 'squad',
       hostInjectedCopilotAdapterClient,
@@ -962,7 +966,7 @@ export class ToolRegistry {
         try {
           const key = normalizeStateToolKey(args.key);
           const teamRoot = typeof args.teamRoot === 'string' ? args.teamRoot.trim() : '';
-          if (teamRoot && !servesTeamRoot(this.squadRoot, this.backendName, this.stateRepoRoot, teamRoot)) {
+          if (teamRoot && !servesTeamRoot(this.teamSquadDir, this.backendName, this.stateRepoRoot, teamRoot)) {
             // No paths, and no hint whether the path exists: the caller already has its TEAM ROOT.
             // What to do next mirrors the member prompt: disk only where it's current.
             return {

@@ -7,13 +7,13 @@
  * worktree of the served repository whose own config selects the same git-ref backend, since
  * worktrees share those refs. Everything else fails closed, and the refusal names no paths.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createStateMcpSession } from '../packages/squad-cli/src/cli/commands/state-mcp.js';
-import { clearResolveSquadCache } from '../packages/squad-sdk/src/resolution.js';
+import { clearResolveSquadCache, resolveExternalStateDir } from '../packages/squad-sdk/src/resolution.js';
 
 type Rpc = { id?: number; result?: { content?: Array<{ text: string }>; isError?: boolean }; error?: { message: string } };
 
@@ -220,6 +220,38 @@ describe('squad_state_read with teamRoot', () => {
     await call(project, 'squad_state_write', { key: KEY, content: '# Dallas, shared\n' });
     expect(await call(project, 'squad_state_read', { key: KEY, teamRoot: shared })).toEqual({ text: '# Dallas, shared\n', isError: false });
   });
+
+  // The state is in the team repository's refs, so that is the store a TEAM ROOT must match (#2320).
+  it.each(['orphan', 'two-layer'])('%s: serves a linked team from its own repository, and refuses the project', async backend => {
+    const shared = team('shared-team', backend);
+    const project = team('project', backend);
+    writeConfig(project, { stateBackend: backend, teamRoot: shared });
+    await call(project, 'squad_state_write', { key: KEY, content: '# Dallas, shared\n' });
+    const served = { text: '# Dallas, shared\n', isError: false };
+    expect(await call(project, 'squad_state_read', { key: KEY, teamRoot: shared })).toEqual(served);
+    expect(await call(project, 'squad_state_read', { key: KEY, teamRoot: worktree(shared) })).toEqual(served);
+    expect(await call(project, 'squad_state_read', { key: KEY, teamRoot: project })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
+
+  // `squad externalize` moves the state out of .squad; the TEAM ROOT is still the folder that holds .squad.
+  it.each(['local', 'orphan'])('%s: serves an externalized team by its TEAM ROOT, and refuses another team', async backend => {
+    vi.stubEnv('APPDATA', path.join(tmp, 'appdata'));
+    vi.stubEnv('XDG_CONFIG_HOME', path.join(tmp, 'appdata'));
+    vi.stubEnv('HOME', path.join(tmp, 'appdata'));
+    const a = team('a', backend);
+    const external = { stateBackend: backend, teamRoot: '.', stateLocation: 'external', projectKey: 'team-root-a' };
+    writeConfig(a, external);
+    const b = team('b', backend);
+    writeConfig(b, external);
+    const externalDir = resolveExternalStateDir('team-root-a');
+    expect(externalDir.startsWith(tmp)).toBe(true);
+    expect((await call(a, 'squad_state_health', {})).text).toContain(`Team squad dir: ${externalDir}`);
+    await call(a, 'squad_state_write', { key: KEY, content: '# Dallas, external\n' });
+    const served = { text: '# Dallas, external\n', isError: false };
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: a })).toEqual(served);
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: path.join(a, '.squad') })).toEqual(served);
+    expect(await call(a, 'squad_state_read', { key: KEY, teamRoot: b })).toEqual({ text: REFUSED, isError: true });
+  }, 60_000);
 
   it('takes .SQUAD as the squad folder exactly when the file system does', async () => {
     const a = team('a', 'local');

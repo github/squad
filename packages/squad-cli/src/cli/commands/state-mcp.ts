@@ -85,7 +85,8 @@ export function createStateMcpToolRegistry(startDir: string): ToolRegistry {
   // writes them there, `squad externalize` keeps them there).
   return new ToolRegistry(stateDir, undefined, storage, undefined, undefined, undefined, {
     backendName: context.backend.name,
-    stateRepoRoot: context.repoRoot,
+    stateRepoRoot: context.stateRepoRoot,
+    teamSquadDir: context.paths.teamSquadDir,
     upstreamDir: context.paths.projectDir,
     runtimeVersion: SERVER_INFO.version,
     cliVersion: SERVER_INFO.version,
