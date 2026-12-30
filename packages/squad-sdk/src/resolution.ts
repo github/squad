@@ -21,7 +21,7 @@ import { FSStorageProvider } from './storage/fs-storage-provider.js';
 import { configuredStateBackend, resolveStateBackend, StateBackendStorageAdapter, type StateBackend, type StateBackendType } from './state-backend.js';
 import type { StorageProvider } from './storage/storage-provider.js';
 import { stripUtf8Bom } from './config/json-file.js';
-import { hasOwnGitEntry, repoGitEnv, withoutRepoLocation } from './git-env.js';
+import { hasOwnGitEntry, markLinkedTeamRepo, repoGitEnv, withoutRepoLocation } from './git-env.js';
 
 export { repoGitEnv } from './git-env.js';
 
@@ -1077,6 +1077,7 @@ export function resolveSquadState(
     const { type } = configuredStateBackend(paths.projectDir, cliOverride);
     if (type === 'orphan' || type === 'two-layer') {
       stateRepoRoot = linkedTeamRepoRoot(paths, type);
+      markLinkedTeamRepo(stateRepoRoot);
       if (options.adoptPublishedState !== false) adoptPublishedState(stateRepoRoot, paths, type);
     }
   }
