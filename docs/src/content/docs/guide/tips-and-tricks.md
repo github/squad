@@ -45,7 +45,7 @@ Be specific about scope. Tell the team what's in, what's out, what's next. Use b
 
 Don't interrupt parallel work. Squad agents chain automatically — the tester catches failures, the backend fixes them, the tester re-runs. If you jump in after 2 minutes, you break the chain.
 
-When they're done, ask Scribe:
+When they're done, ask:
 ```
 What did the team just do?
 ```
@@ -81,7 +81,7 @@ The `squad-heartbeat` workflow runs Ralph on event-based triggers (issue close, 
 |---------|-----|
 | Vague prompt → agents ask questions | Be specific about scope upfront |
 | Interrupting parallel work | Let it finish, then review |
-| Contradicting old decisions | Ask Scribe to remind you of rules |
+| Contradicting old decisions | Ask Squad to remind you of the rules |
 | Not using Ralph on a full backlog | `Ralph, go` — let the bot grind |
 | Too many agents | Start with 4-5, add specialists later |
 | Lost team knowledge | Commit `.squad/` to git |

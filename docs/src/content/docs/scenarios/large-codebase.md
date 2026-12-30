@@ -89,20 +89,16 @@ This is how Squad scales — **selective loading**, not brute-force context.
 
 ## 4. History Summarization Keeps Memories Manageable
 
-After 10 sessions, agent histories can grow large. The Scribe **archives old learnings** to keep histories focused:
+After 10 sessions, agent histories can grow large. Run `squad nap` to **archive old learnings** and keep histories focused:
 
-```
-📋 Scribe — archiving agent histories
-
-Old learnings moved to .ai-team/history-archive/:
-  - Neo's session logs from June
-  - Trinity's session logs from July
-
-Current histories now cover the last 3 sessions only.
-Skills extracted from old sessions remain in .ai-team/skills/.
+```bash
+squad nap --dry-run    # preview
+squad nap
 ```
 
-Agents don't forget — they just move old details to the archive. **Generic knowledge becomes skills**, and **specific session logs are archived**.
+Each history over 15 KB keeps its core context and its last 5 sections. Older sections move word for word to `history-archive.md` in the agent's folder. Skills aren't touched. See [Context Hygiene](/squad/docs/features/context-hygiene/).
+
+Agents don't forget — they just move old details to the archive. **Generic knowledge becomes skills**, and **old history sections are archived**.
 
 ---
 
@@ -138,7 +134,7 @@ On truly massive codebases (monorepos with 10+ services), help agents focus:
 ```
 
 ```
-📋 Scribe — scope limited to payment-service/ directory
+📌 Captured. Scope limited to payment-service/ directory
 
 Agents will focus on:
   payment-service/src/
@@ -215,6 +211,6 @@ Agents load only the specified file and its immediate dependencies.
 - **Each agent has 200K tokens.** Even a 1M-line codebase isn't a problem — agents only load what's relevant.
 - **Routing prevents over-exploration.** Route frontend work to frontend agents, backend to backend agents. Don't let everyone explore everything.
 - **Skills are compressed knowledge.** After 5 sessions, your team has 30 skill files that encode months of learning. Agents read skills in seconds.
-- **History archiving happens automatically.** The Scribe moves old session logs to the archive, keeping current histories lean.
+- **Archive histories now and then.** Nothing archives them automatically: run `squad nap` when they get long.
 - **Be explicit on monorepos.** In a 10-service monorepo, tell agents which service they're working on. Don't let them wander.
 - **Agent context is isolated.** Frontend agents don't load backend code. Backend agents don't load frontend code. This is the key to scaling.

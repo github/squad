@@ -133,7 +133,7 @@ First match wins:
 | Lead / Architect | auto (per-task) | Mixed: code review vs. planning |
 | Prompt Engineer | auto (per-task) | Prompt design is like code |
 | DevRel / Writer | `gpt-5.6-luna` | Docs — not code |
-| Scribe / Logger | `gpt-5.6-luna` | Mechanical file ops |
+| Scribe | `gpt-5.6-luna` | Mechanical decision merging |
 | Git / Release | `gpt-5.6-luna` | Changelogs, tags, version bumps |
 | Designer / Visual | `gpt-5.6-sol` | Vision capability required |
 

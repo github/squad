@@ -44,9 +44,10 @@ export class DecisionHygieneCapability implements WatchCapability {
       }
 
       const prompt =
-        'You are the Scribe. Read .squad/agents/scribe/charter.md and follow it; it alone defines your duties. ' +
+        'You are the Scribe. Read .squad/agents/scribe/charter.md and follow it, except where this prompt rules a duty out. ' +
         `TEAM ROOT: ${context.teamRoot}. ` +
-        'Merge the decision inbox files in .squad/decisions/inbox/ into .squad/decisions.md. ' +
+        'Merge the accepted, current decisions in .squad/decisions/inbox/ into .squad/decisions.md. ' +
+        'Leave any other inbox file where it is and report it. ' +
         'Append each decision as a new section. ' +
         'Before splicing an inbox body beneath an "###" entry, DEMOTE its headings so the ' +
         'shallowest heading lands at "####" — never leave an "##" under an "###". Be ' +

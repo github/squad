@@ -47,7 +47,7 @@ Squad routes each agent to the right model based on what they're doing — not a
 Every spawn shows the resolved model, where it came from (its **source**) and a short **rationale**:
 
 ```
-📋 Scribe (claude-haiku-5.5 · task-auto) — logging session — mechanical task → fast tier
+📋 Scribe (claude-haiku-5.5 · task-auto) — merging decisions — mechanical task → fast tier
 ```
 
 ## Model Resolution Layers
@@ -126,7 +126,7 @@ Under the default `quality-first` profile:
 | Lead / Architect | auto (per-task) | Architecture and review → premium; planning/triage → standard |
 | Prompt Engineer | auto (per-task) | Prompt design is like code; research → premium |
 | DevRel / Writer | Standard | Language-heavy work benefits from a stronger model |
-| Scribe / Logger | Fast | Mechanical file ops |
+| Scribe | Fast | Mechanical decision merging |
 | Git / Release | Fast | Changelogs, tags, version bumps |
 | Designer / Visual | Premium | Vision capability required |
 

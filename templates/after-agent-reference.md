@@ -22,7 +22,7 @@ After each batch of agent work:
 
 3. **Show compact results:** `{emoji} {Name} — {1-line summary of what they did}`
 
-4. **Spawn Scribe** (background, never wait) only when `decisions/inbox` holds accepted durable decisions to merge. Scribe's duties come only from its charter (`.squad/agents/scribe/charter.md`). The prompt below must stay identical to the **Scribe Spawn Template** in `squad.agent.md`:
+4. **Spawn Scribe** (background, never wait) only when `decisions/inbox` holds accepted durable decisions to merge. Scribe's duties are in its charter (`.squad/agents/scribe/charter.md`), except retired ones, which the prompt rules out. The prompt below must stay identical to the **Scribe Spawn Template** in `squad.agent.md`:
 
 ```
 agent_type: "general-purpose"

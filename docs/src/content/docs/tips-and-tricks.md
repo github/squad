@@ -161,7 +161,7 @@ When agents finish a batch, read the logs, not the code.
 > What did the team just do?
 ```
 
-This asks Scribe to summarize. You'll see:
+The coordinator summarizes. You'll see:
 - What was built
 - What decisions were made
 - What's left to do
@@ -419,10 +419,10 @@ If an agent keeps asking "where are the components?", their history might not ha
 
 **Problem:** You set a rule in session 1, forget about it, contradict it in session 5.
 
-**Solution:** Read `decisions.md` at the start of every session, or ask Scribe:
+**Solution:** Read `decisions.md` at the start of every session, or ask:
 
 ```
-> Scribe, remind me of the permanent rules.
+> Remind me of the permanent rules.
 ```
 
 ### Pitfall 4: Not Using Ralph on a Full Backlog
@@ -614,8 +614,8 @@ A typical high-performing session:
 1. **Start:** Open Copilot, say "Team" or name an agent
 2. **Set context:** Describe the work (scope, decisions, rules)
 3. **Parallel execution:** Let agents work (don't interrupt)
-4. **Check logs:** Ask Scribe what happened while you were reading code
-5. **Next round:** Based on what Scribe told you, give follow-up work or start Ralph
+4. **Check logs:** Ask the coordinator what happened while you were reading code
+5. **Next round:** Based on the answer, give follow-up work or start Ralph
 6. **Wrap up:** Ask Ralph for status, commit `.ai-team/`, go home
 
 **Time to productive work: usually < 2 minutes.**
@@ -633,7 +633,7 @@ When you're unsure who to ask:
 | Debug a test | Tester + Backend | Usually a logic error or missing setup |
 | Design decision | Team (parallel) | All perspectives needed |
 | Code review | Lead | Final arbiter |
-| What happened last session? | Scribe | Scribe tracks everything |
+| What happened last session? | Squad | The coordinator reads the decisions and histories |
 | What's on the backlog? | Ralph | Ralph monitors the board |
 | New decision | Any agent can propose, Scribe merges | Decisions are shared |
 | Edit decisions.md | You or Scribe | Plain markdown, editable anytime |

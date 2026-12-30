@@ -226,7 +226,7 @@ Now they have **your team's knowledge** — skills, decisions, conventions. They
 **Generate contributor documentation from skills:**
 
 ```
-> Scribe, create a CONTRIBUTING.md file based on our accumulated
+> Create a CONTRIBUTING.md file based on our accumulated
 > skills and conventions. Include testing patterns, code style,
 > and PR guidelines.
 ```
@@ -242,7 +242,7 @@ Now they have **your team's knowledge** — skills, decisions, conventions. They
 
 ```
 > Issue #175 is asking how to add a custom validator again.
-> Scribe, write a skill file for this so we can point future
+> Write a skill file for this so we can point future
 > contributors to it.
 ```
 

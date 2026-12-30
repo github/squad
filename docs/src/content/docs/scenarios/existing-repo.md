@@ -61,7 +61,7 @@ Here's your team:
 ⚛️  Trinity  — Frontend Dev  React, TypeScript, UI
 🔧  Morpheus — Backend Dev   Node.js, Express, Prisma, PostgreSQL
 🧪  Tank     — Tester        Jest, integration tests, edge cases
-📋  Scribe   — (silent)      Memory, decisions, session logs
+📋  Scribe   — (silent)      Durable decision merging
 
 Look right? Say yes, add someone, or change a role.
 ```
@@ -83,7 +83,6 @@ Agents explore in parallel — each from their own perspective:
 ⚛️ Trinity — exploring frontend: components, routing, state management
 🔧 Morpheus — exploring backend: API routes, models, middleware
 🧪 Tank — reviewing test suite: coverage, patterns, fixtures
-📋 Scribe — logging findings
 ```
 
 Results come back labeled by agent:

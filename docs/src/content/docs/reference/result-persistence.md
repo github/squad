@@ -1,89 +1,28 @@
 # Result Persistence
 
-> Mandatory archival of agent results before context expires.
+> What survives when an agent finishes and its context is gone.
 
-Agent results from `read_agent` expire within 2–3 minutes. The Scribe writes agent results to the orchestration log immediately after reading them to ensure results are not lost if the session ends or context is compacted.
+Agent results from `read_agent` expire within 2–3 minutes, and a compaction or the end of a session removes what the coordinator read. What lasts is what the agent wrote down while it worked.
 
-## Why Result Persistence Matters
+## What Is Kept
 
-When an agent completes work:
-1. You call `read_agent` to retrieve its results
-2. Coordinator displays output to you
-3. Session ends or context is compacted
-4. The `read_agent` response disappears from memory
-5. **Results are gone** unless persisted
+| What | Where | Who writes it |
+|------|-------|---------------|
+| The work itself | Your repository | The agent |
+| What the agent learned | `.squad/agents/{name}/history.md` | The agent |
+| Team decisions | `.squad/decisions/inbox/`, then `.squad/decisions.md` | The agent; Scribe merges accepted ones |
 
-Result persistence ensures the Coordinator archives every agent's work to disk before moving forward, so you can always look up what happened.
+On the `orphan` and `two-layer` [state backends](/squad/docs/features/state-backends/), histories and decisions are on the `squad-state` branch instead of in your working tree.
 
-## Result Persistence Flow
+The agent's full response isn't kept. If you need it, ask for it to be written to a file as part of the task.
 
-**Step 1: Immediate Write After `read_agent`**
-After calling `read_agent`, before any other processing, the Scribe writes:
-```
-.squad/orchestration-log/{ISO8601-timestamp}-{agent-name}.md
-```
+## When a Response Is Lost
 
-Example filename: `2026-04-08T14-23-45Z-API-Agent.md` (hyphens instead of colons for Windows compatibility)
+If `read_agent` returns nothing, the coordinator looks at the files: a changed `history.md`, new decision inbox entries, or new output files. If it finds any, it treats the work as done and tells you that the response was lost. If not, it reports that the agent failed, and may run it again.
 
-**Step 2: Log File Format**
-Each log file contains:
-- Agent name and spawn ID
-- ISO 8601 timestamp of completion
-- Original task description
-- Result summary (what the agent did)
-- List of files modified (if any)
-- Full response text
+## Orchestration Logs
 
-Example:
-```markdown
-# Orchestration Log: 2026-04-08T14-23-45Z — API Agent
-
-**Agent:** API Agent (spawn-id: api-agent-2026-04-08-142345)
-**Task:** Refactor user endpoints to use dependency injection
-
-**Status:** ✅ Complete
-
-**Summary:** Refactored three endpoints (GET /users, POST /users, DELETE /users/:id) to accept dependency-injected logger. Added tests for each endpoint. All tests pass.
-
-**Files Modified:**
-- src/routes/users.ts
-- src/routes/__tests__/users.test.ts
-
-**Full Response:**
-[Agent's complete output from read_agent]
-```
-
-**Step 3: Persistence Before Anything Else**
-Result persistence happens BEFORE:
-- Coordinator displays results to user
-- Coordinator spawns follow-up agents
-- Coordinator processes session state
-- Any other action
-
-This ensures results are safe even if the session crashes or context compacts mid-process.
-
-## Observable Behavior
-
-- `.squad/orchestration-log/` contains timestamped markdown files for every agent that ran
-- Each file includes agent name, task, result summary, and files modified
-- If `read_agent` returns no response, Coordinator checks the filesystem for `history.md`, `decisions/`, and `output/` files written by the agent directly during its run
-- Session never loses agent results
-
-## Orchestration Log Location
-
-```
-.squad/orchestration-log/
-├── 2026-04-08T14-23-45Z-API-Agent.md
-├── 2026-04-08T14-35-12Z-Frontend-Agent.md
-└── 2026-04-08T14-50-00Z-Scribe.md
-```
-
-File naming: `{ISO8601-timestamp}-{agent-name}.md` (timestamps use hyphens instead of colons for Windows compatibility)
-
-## Related Concepts
-
-- **Compaction Recovery** — Session state checkpoint that helps Coordinator resume after context is compacted
-- **Session State** — Lightweight checkpoint (`.squad/session-state.md`) that captures next action needed
+Earlier versions wrote one file per agent run to `.squad/orchestration-log/`. Nothing in Squad writes them by default now, and Scribe doesn't either: it only merges decisions. Existing files are left alone until `squad nap` deletes the ones older than 7 days. The format is still in `.squad/templates/orchestration-log.md`, if your team wants to keep such logs itself.
 
 ## See Also
 

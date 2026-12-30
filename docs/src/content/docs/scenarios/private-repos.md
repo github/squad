@@ -178,14 +178,14 @@ If your repository is private and you're security-conscious:
 **Check what's in histories:**
 
 ```
-> Scribe, show me what's in Neo's history. Are there any secrets
+> Show me what's in Neo's history. Are there any secrets
 > or sensitive project details?
 ```
 
 **Clean up histories before export:**
 
 ```
-> Scribe, review all agent histories and remove any references to
+> Review all agent histories and remove any references to
 > internal APIs, tokens, or database schemas before I export.
 ```
 

@@ -225,7 +225,7 @@ Your squad becomes **more valuable over time**. Each project adds to their knowl
 **Mid-project knowledge checkpoint:**
 
 ```
-> Scribe, review what the team has learned so far. Which skills and
+> Review what the team has learned so far. Which skills and
 > decisions are generic enough to carry to other projects?
 ```
 

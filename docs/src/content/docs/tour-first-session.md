@@ -59,7 +59,7 @@ Here's your team:
 ⚛️  Ripley   — Frontend Dev  React, UI, components
 🔧  Dallas   — Backend Dev   Node.js, APIs, database
 🧪  Lambert  — Tester        Tests, quality, edge cases
-📋  Scribe   — (silent)      Memory, decisions, session logs
+📋  Scribe   — (silent)      Durable decision merging
 
 Look right? Say yes, add someone, or change a role.
 (Or just give me a task to start!)
@@ -101,10 +101,9 @@ Squad decomposes the work and launches agents simultaneously:
 ⚛️ Ripley  — building RecipeList component
 🔧 Dallas  — creating GET /api/recipes endpoint
 🧪 Lambert — writing test cases from requirements
-📋 Scribe  — logging session
 ```
 
-All five agents are working at the same time in separate context windows. The tester writes test cases from the requirements *while* the implementation is being built — no waiting.
+All four agents are working at the same time in separate context windows. The tester writes test cases from the requirements *while* the implementation is being built — no waiting.
 
 ---
 
@@ -135,7 +134,7 @@ When agents finish, you see results tagged with each agent's identity:
    [+4 more]
 ```
 
-Behind the scenes, the Scribe merged decisions from each agent into `decisions.md` and logged the session.
+Behind the scenes, the Scribe merged decisions from each agent into `decisions.md`.
 
 ---
 
@@ -183,7 +182,6 @@ Squad sees this involves multiple domains and fans out again:
 🔧 Dallas  — adding search endpoint with ingredient filtering
 ⚛️ Ripley  — building search UI with ingredient input
 🧪 Lambert — writing search test cases
-📋 Scribe  — logging session
 ```
 
 After completion, check decisions:

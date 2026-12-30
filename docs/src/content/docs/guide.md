@@ -126,7 +126,7 @@ When you open Copilot and select **Squad** for the first time in a repo, there's
 ⚛️  RETRO    — Frontend Dev  React, UI, components
 🔧  GNC      — Backend Dev   APIs, database, services
 🧪  TELMU    — Tester        Tests, quality, edge cases
-📋  Scribe   — (silent)      Memory, decisions, session logs
+📋  Scribe   — (silent)      Durable decision merging
 ```
 
 5. **You confirm** — say "yes", adjust roles, add someone, or just give a task (which counts as implicit yes).

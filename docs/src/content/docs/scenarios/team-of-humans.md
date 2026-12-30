@@ -67,7 +67,7 @@ Now when you give a task:
 The coordinator sees "architectural change" and routes to humans:
 
 ```
-📋 Scribe — routing architectural decision to Sarah and Jamal
+📌 Squad — routing architectural decision to Sarah and Jamal
 
 ⏸️  Coordinator paused. Waiting for Sarah and Jamal to decide on
    the notification architecture (WebSockets vs Server-Sent Events
@@ -96,7 +96,7 @@ You relay the decision:
 Both agents are reading Sarah and Jamal's decision from decisions.md.
 ```
 
-Scribe logs the decision:
+Scribe merges the decision into `decisions.md`:
 
 ```markdown
 ### 2025-07-15: Real-time notifications via WebSockets
@@ -149,7 +149,7 @@ When work routes to a human, the coordinator **pauses** — it doesn't guess wha
 ```
 
 ```
-📋 Scribe — routing API architecture decision to Sarah
+📌 Squad — routing API architecture decision to Sarah
 
 ⏸️  Coordinator paused. This is a significant architectural change.
    Waiting for Sarah's input before proceeding.
@@ -162,7 +162,7 @@ You ask Sarah. She says no, stick with REST.
 ```
 
 ```
-📋 Scribe — logged decision
+📋 Scribe — merged decision
 
 ### 2025-07-15: Staying with REST
 **By:** Sarah

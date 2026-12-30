@@ -495,18 +495,18 @@ When `stateBackend` is set to `two-layer` or `orphan`, the following templates a
 ### Automatic Coordinator Integration
 **You don't need to manually add copilot-instructions.md snippets.** When `stateBackend` is set in `.squad/config.json`, the Squad coordinator (`squad.agent.md`) automatically adapts its agent spawn prompts:
 
-| Backend | Agent reads | Agent writes | Scribe commits to |
+| Backend | Agent reads | Agent writes | State is stored on |
 |---------|-------------|--------------|-------------------|
 | `local` | `.squad/` files on disk | `.squad/` files on disk | Working branch |
 | `orphan` | `.squad/` files on disk (synced) | `.squad/` files on disk | `squad-state` orphan branch (NOT working branch) |
-| `two-layer` | Git notes + orphan branch | Git notes via `write-note.ps1` + orphan | Pushes note refs + orphan branch |
+| `two-layer` | Git notes + orphan branch | Git notes via `write-note.ps1` + orphan | `squad-state` orphan branch, mirrored in git notes |
 
 **Config vs State distinction:**
 
 - **Static config** (charters, team.md, routing.md, casting/) — always on disk, all backends
 - Casting policy, registry, history and the atomic pair commit marker belong on the normal source branch. The registry/history pair is written through `commitCastingRegistryPair`, not individual runtime state-tool writes. Casting policy is edited on disk, not through state tools.
 - **Mutable state** (history.md, decisions/inbox/, logs, orchestration-log/) — backend-dependent
-The coordinator passes `STATE_BACKEND` into every agent spawn prompt. Agents receive backend-specific instructions for reading and writing state. Scribe receives backend-specific commit instructions. This is fully automatic — no user configuration beyond setting `stateBackend` in config.json is needed.
+The coordinator passes `STATE_BACKEND` into every agent spawn prompt. Agents receive backend-specific instructions for reading and writing state. Scribe merges decisions through the same state tools and never commits state itself. This is fully automatic — no user configuration beyond setting `stateBackend` in config.json is needed.
 
 ---
 ## Migrating an Existing Squad
@@ -586,7 +586,7 @@ mkdir .squad && echo "# Squad State" > .squad/README.md
 git add .squad/README.md && git commit -m "init: squad-state orphan branch"
 git checkout main
 ```
-Scribe will auto-create it on the next session if it doesn't exist (via git plumbing: `mktree`, `commit-tree`, `update-ref`).
+Squad's state tools also create it on the first state write if it doesn't exist (via git plumbing: `mktree`, `commit-tree`, `update-ref`).
 ### "Git notes not found on root commit"
 **Cause:** The agent wrote the note to HEAD instead of the root commit.
 **Known issue:** Some agents write notes to the current HEAD instead of `$(git rev-list --max-parents=0 HEAD)`. The note still exists on the ref and is readable, but the root-commit anchor pattern isn't being followed precisely.
@@ -615,7 +615,7 @@ git merge origin/squad-state   # resolve conflicts, then:
 git push origin squad-state
 git checkout main
 ```
-In practice, Squad's watch loop handles this automatically — Scribe's commit logic retries on push failure.
+`squad sync` pushes and pulls the branch for you, but it doesn't resolve a conflict: when both sides have new commits, merge them as above.
 > **Tip:** For teams, consider protecting the `squad-state` branch with GitHub branch protection rules that allow force-push from the CI bot but require linear history from humans.
 ### Two-layer backend
 Two-layer uses **both** the orphan branch (same as above) **and** git notes. Notes are per-commit annotations that travel as refs:

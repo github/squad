@@ -22,10 +22,10 @@ Example:
 ```markdown
 # Session State — 2026-04-08T14:50:00Z
 
-**Last Completed Step:** 8 (Results persisted to orchestration log)
+**Last Completed Step:** 8 (Results collected)
 
 **Next Action:**
-- Spawn Scribe to summarize decisions made during this session
+- Spawn Scribe to merge the decisions waiting in the inbox
 
 **Workflow Phase:** Post-agent-work
 
@@ -87,7 +87,7 @@ Coordinator's memory of agent work is gone
 Coordinator notices missing prior messages
 Reads .squad/sessions/{session-id}.json
 Finds: "lastCompletedStep": 8
-Finds: "nextAction": "Spawn Scribe to summarize decisions"
+Finds: "nextAction": "Spawn Scribe to merge decisions"
 Coordinator skips steps 1-8, jumps directly to spawning Scribe
 ```
 
