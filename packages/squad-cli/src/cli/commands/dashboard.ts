@@ -148,6 +148,40 @@ function readLock(lock: string): string | undefined {
 }
 
 /**
+ * Creates `file` with this process's PID, unless it exists. Returns undefined when it was created,
+ * else the error code. Windows denies the creation while another process's removal of the file is
+ * still pending, so EPERM and EACCES there also mean "try again", not only EEXIST.
+ */
+function createExclusive(file: string): string | undefined {
+  try {
+    fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
+    return undefined;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST' || (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES'))) return code;
+    throw err;
+  }
+}
+
+/**
+ * Removes an abandoned `lock` that still holds `content`. Reading it again and removing it are two
+ * steps, so a second file lets one start do that at a time: another one could otherwise replace the
+ * lock in between, and lose it. Does nothing when another start holds that file.
+ */
+function removeAbandonedLock(lock: string, content: string): void {
+  const takeover = takeoverPath(lock);
+  if (createExclusive(takeover) !== undefined) return;
+  try {
+    // A starter could have updated the lock since we read it.
+    if (readLock(lock) === content) fs.rmSync(lock, { force: true });
+  } finally {
+    fs.rmSync(takeover, { force: true });
+  }
+}
+
+const takeoverPath = (lock: string) => `${lock}.takeover`;
+
+/**
  * Claims the right to start `root`'s dashboard: a lock file beside the state file, created with
  * `wx` so only one process gets it. A second start waits for the holder to finish (it then finds
  * the dashboard running), and takes over a lock whose holder has died. Returns the release function.
@@ -158,8 +192,8 @@ export async function claimDashboardStart(root: string, timeoutMs = 15_000): Pro
   const deadline = performance.now() + timeoutMs;
   let withoutPid: { content: string; since: number } | undefined;
   for (;;) {
-    try {
-      fs.writeFileSync(lock, `${process.pid}\n`, { flag: 'wx' });
+    const denied = createExclusive(lock);
+    if (denied === undefined) {
       return () => {
         try {
           if (Number(fs.readFileSync(lock, 'utf8')) === process.pid) fs.rmSync(lock, { force: true });
@@ -167,13 +201,14 @@ export async function claimDashboardStart(root: string, timeoutMs = 15_000): Pro
           // already gone
         }
       };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
     const content = readLock(lock);
     const now = performance.now();
     let reason: string;
-    if (content === undefined) {
+    if (denied !== 'EEXIST') {
+      withoutPid = undefined;
+      reason = `Could not create the lock (${denied}). Check that you can write to its folder`;
+    } else if (content === undefined) {
       withoutPid = undefined;
       reason = 'Could not read the lock. Check that the lock path is a readable file';
     } else {
@@ -191,10 +226,12 @@ export async function claimDashboardStart(root: string, timeoutMs = 15_000): Pro
         reason = 'The lock has no PID yet. Wait for the other start to finish';
       }
       if (abandoned) {
-        // A starter could have updated the lock since we read it.
-        if (now < deadline && readLock(lock) === content) fs.rmSync(lock, { force: true });
         withoutPid = undefined;
-        reason = 'The lock could not be safely reclaimed. Check for another dashboard start';
+        if (now < deadline) removeAbandonedLock(lock, content);
+        // Held for an instant only, so one that is still there was probably left by a crash.
+        reason = fs.existsSync(takeoverPath(lock))
+          ? `Another start was replacing the abandoned lock. If no other start is running, delete ${takeoverPath(lock)}`
+          : 'The lock could not be safely reclaimed. Check for another dashboard start';
       }
     }
     const remaining = deadline - performance.now();

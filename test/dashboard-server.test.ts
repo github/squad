@@ -296,6 +296,107 @@ describe('dashboard start lock', () => {
     });
   });
 
+  describe('several starts and a lock whose holder died (#2692)', () => {
+    let lock: string;
+    beforeEach(() => {
+      vi.useFakeTimers();
+      lock = dashboardStatePath('/w').replace(/\.json$/, '.lock');
+      fs.mkdirSync(path.dirname(lock), { recursive: true });
+      const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout;
+      fs.writeFileSync(lock, `${dead}\n`);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it('lets only one of them through when the others act just before it removes the lock', async () => {
+      const releases: Array<() => void> = [];
+      const starts: Array<Promise<unknown>> = [];
+      const start = () => starts.push(claimDashboardStart('/w', 60_000).then((r) => releases.push(r)));
+      const rm = fs.rmSync;
+      let raced = false;
+      vi.spyOn(fs, 'rmSync').mockImplementation((...args) => {
+        if (args[0] === lock && !raced) {
+          raced = true;
+          start(); // also finds the dead lock
+          start(); // finds whatever that one left
+        }
+        return rm(...args);
+      });
+
+      start();
+      expect(raced).toBe(true);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(releases).toHaveLength(1);
+      for (let i = 0; i < 3; i++) {
+        releases[i]!();
+        await vi.advanceTimersByTimeAsync(200);
+      }
+      await Promise.all(starts);
+      expect(fs.readdirSync(path.dirname(lock))).toEqual([]);
+    });
+
+    it('leaves the lock alone while another start is replacing it, and says which file to delete if that start died', async () => {
+      const takeover = `${lock}.takeover`;
+      fs.writeFileSync(takeover, '');
+      const content = fs.readFileSync(lock, 'utf8');
+      const result = claimDashboardStart('/w', 125).catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(await result).toMatchObject({ message: expect.stringContaining(`delete ${takeover}`) });
+      expect(fs.readFileSync(lock, 'utf8')).toBe(content);
+    });
+  });
+
+  // Windows answers EPERM or EACCES, not EEXIST, while another process's removal of the lock is pending.
+  describe('when creating the lock is denied (#2692)', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const on = (value: string) => Object.defineProperty(process, 'platform', { ...platform, value });
+    /** Denies the first `times` attempts to create the lock. Returns the number of attempts so far. */
+    const deny = (code: string, times: number) => {
+      const lock = dashboardStatePath('/w').replace(/\.json$/, '.lock');
+      const write = fs.writeFileSync;
+      let attempts = 0;
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((...args) => {
+        if (args[0] === lock && ++attempts <= times) throw Object.assign(new Error(`${code}: operation not permitted`), { code });
+        return write(...args);
+      });
+      return () => attempts;
+    };
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', platform);
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it.each(['EPERM', 'EACCES'])('waits and tries again on Windows after %s', async (code) => {
+      on('win32');
+      const attempts = deny(code, 2);
+      const claim = claimDashboardStart('/w');
+      await vi.advanceTimersByTimeAsync(200);
+      (await claim)();
+      expect(attempts()).toBe(3);
+    });
+
+    it('reports a permission problem that lasts, once the deadline passes', async () => {
+      on('win32');
+      deny('EPERM', Infinity);
+      const result = claimDashboardStart('/w', 125).catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(await result).toMatchObject({ message: expect.stringMatching(/Could not create the lock \(EPERM\)/) });
+    });
+
+    it('fails at once elsewhere, where it is never a pending removal', async () => {
+      on('linux');
+      const attempts = deny('EACCES', Infinity);
+      await expect(claimDashboardStart('/w')).rejects.toMatchObject({ code: 'EACCES' });
+      expect(attempts()).toBe(1);
+    });
+  });
+
   describe('a lock without a pid yet', () => {
     let lock: string;
     let claimed: boolean;
@@ -358,7 +459,7 @@ describe('dashboard start lock', () => {
       const start = performance.now() - 1900;
       await vi.advanceTimersByTimeAsync(1000);
       expect(claimed).toBe(false);
-      expect(removed).not.toHaveBeenCalled();
+      expect(removed).not.toHaveBeenCalledWith(lock, expect.anything());
       reads.mockRestore();
       expect(fs.readFileSync(lock, 'utf8').trim()).toBe(String(process.pid));
       fs.rmSync(lock);
