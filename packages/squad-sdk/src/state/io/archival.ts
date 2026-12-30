@@ -173,6 +173,15 @@ export function findHeadingLineIndices(markdown: string, level: number): number[
   return out;
 }
 
+/**
+ * The 1-based line that opens a code fence which is never closed, or `null`. Such a fence runs to
+ * the end of the document, so no heading after it counts as one.
+ */
+export function findUnclosedFenceLine(markdown: string): number | null {
+  const { unclosedFenceIndex } = scanMarkdownLines(markdown);
+  return unclosedFenceIndex === null ? null : unclosedFenceIndex + 1;
+}
+
 /** Fence-aware heading text extraction, e.g. `### 2026-03-26: Copilot git safety rules`. */export function extractHeadings(markdown: string, level?: number): string[] {
   return scanLines(markdown)
     .filter((l) => l.headingLevel !== null && (level === undefined || l.headingLevel === level))

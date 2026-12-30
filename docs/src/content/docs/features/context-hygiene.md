@@ -30,7 +30,7 @@ A nap does four things:
 3. **Decision inbox.** Files left in `decisions/inbox/` are appended to `decisions.md` and deleted.
 4. **Decisions.** When `decisions.md` is over 20 KB, entries older than 30 days move to `decisions-archive.md`. If none are that old, the oldest dated entries move until the file fits. Undated entries always stay. Nap skips this step if git ignores the archive file and does not track it, because the move could never be committed.
 
-It then reports how much space it reclaimed.
+It then reports how much space it reclaimed. It also warns, with the line number, when `decisions.md` or `decisions-archive.md` has a code fence that is never closed: the entries after it can't be told apart until you close the fence.
 
 Summarizing is a separate job that an AI agent does: you can ask the coordinator to summarize a member's history. Scribe doesn't touch histories; its charter limits it to merging decisions. See [Memory & Knowledge](/squad/docs/concepts/memory-and-knowledge/).
 
