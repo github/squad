@@ -286,10 +286,10 @@ function atomicWriteFile(
  * than per-name because presets may rename the agent but keep the role.
  */
 function statusForRole(role: string): string {
-  // Case-insensitive comparison so presets that lowercase "session logger"
-  // still get the silent status.
+  // Case-insensitive comparison so presets that lowercase the role still get the silent
+  // status. "session logger" is Scribe's retired role (#2686), kept for older presets.
   const r = role.toLowerCase();
-  if (r === 'session logger' || r === 'scribe') return '📋 Silent';
+  if (r === 'decision merger' || r === 'session logger' || r === 'scribe') return '📋 Silent';
   if (r === 'work monitor' || r === 'ralph') return '🔄 Monitor';
   if (r === 'rai reviewer' || r === 'rai') return '🛡️ RAI';
   if (r === 'fact checker' || r === 'fact-checker') return '🔍 Verifier';

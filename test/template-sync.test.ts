@@ -493,3 +493,43 @@ describe('cross-squad/SKILL.md disambiguation rule', () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// TEAM_ROOT semantics (#1163): TEAM_ROOT is the directory that contains .squad/
+// ---------------------------------------------------------------------------
+
+describe('coordinator TEAM_ROOT semantics (#1163)', () => {
+  const agent = readFile('.squad-templates/squad.agent.md');
+  const worktree = readFile('.squad-templates/worktree-reference.md');
+  const resolution = agent.slice(
+    agent.indexOf('### State & Team Root Resolution'),
+    agent.indexOf('### Mode-Switch Check'),
+  );
+  const modeSwitch = agent.slice(agent.indexOf('### Mode-Switch Check'), agent.indexOf('---', agent.indexOf('### Mode-Switch Check')));
+
+  it('defines TEAM_ROOT as the directory containing .squad/, never .squad/ itself', () => {
+    expect(resolution).toMatch(/`TEAM_ROOT` always means the directory that \*\*contains\*\* `\.squad\/`/);
+    expect(resolution).not.toMatch(/team root is the local `\.squad\/` directory/i);
+    expect(resolution).not.toMatch(/absolute path to another `\.squad\/` directory/);
+  });
+
+  it('Mode-Switch probes {TEAM_ROOT}/.squad/team.md', () => {
+    expect(modeSwitch).toContain('`{TEAM_ROOT}/.squad/team.md`');
+    expect(agent).not.toMatch(/\{TEAM_ROOT\}\/(team|decisions|routing)\.md/);
+  });
+
+  it('documents the SDK teamRoot rule: relative to the project root, repo root or .squad/ dir, "." is local', () => {
+    expect(resolution).toMatch(/relative value resolves against the project root \(the parent of `\.squad\/`\)/);
+    expect(resolution).toMatch(/team repository root or that repository's `\.squad\/` directory/);
+    expect(resolution).toMatch(/`"\."` means no linked team/);
+  });
+
+  it('worktree reference finds the nearest .squad/ before reading config and falls back to the main checkout', () => {
+    expect(worktree).not.toMatch(/in the current directory \(or at the git root\)/);
+    const step0 = worktree.indexOf('0. **Find the nearest `.squad/`');
+    const mainCheckout = worktree.indexOf('git worktree list --porcelain');
+    expect(step0).toBeGreaterThan(-1);
+    expect(mainCheckout).toBeGreaterThan(step0);
+    expect(worktree).toContain('`{TEAM_ROOT}/.squad/team.md`');
+  });
+});

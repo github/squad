@@ -13,20 +13,19 @@ Squad and all spawned agents may be running inside a **git worktree** rather tha
 
 **How the Coordinator resolves the team root (on every session start):**
 
-0. **Check config.json overrides first** — read `.squad/config.json` in the current directory (or at the git root):
-   - If `teamRoot` is set → Team root = that path. **STOP — do not walk further.**
-   - If `stateLocation` is `"external"` → Resolve external AppData path. Team root = external path. **STOP.**
-   - Otherwise → continue to step 1.
-1. **Check CWD first** — does `.squad/` exist in the current working directory?
-   - **Yes** → Team root = CWD. This handles monorepos where `.squad/` lives in a subfolder.
-2. If not, run `git rev-parse --show-toplevel` to get the current worktree root.
-3. Check if `.squad/` exists at that root (fall back to `.ai-team/` for repos that haven't migrated yet).
-   - **Yes** → use **worktree-local** strategy. Team root = current worktree root.
-   - **No** → use **main-checkout** strategy. Discover the main working tree:
-     ```
-     git worktree list --porcelain
-     ```
-     The first `worktree` line is the main working tree. Team root = that path.
+The team root (`TEAM_ROOT`) is always the directory that **contains** `.squad/`, never the `.squad/` directory itself. This matches the coordinator's State & Team Root Resolution.
+
+0. **Find the nearest `.squad/` and check config.json overrides first.** Run `git rev-parse --show-toplevel` to get the current worktree root. Walk up from the current directory to that root and stop at the first `.squad/` (fall back to `.ai-team/` for repos that haven't migrated yet). This handles monorepos where `.squad/` lives in a subfolder. If you found one, read its `config.json`:
+   - If `teamRoot` is set and is not `"."` → Team root = the linked team repository. A relative `teamRoot` resolves against the directory that contains `.squad/`. If `teamRoot` names a `.squad/` directory, the team root is its parent. **STOP — do not walk further.**
+   - If `stateLocation` is `"external"` → Team root = the directory that contains `.squad/`, and team state files live in the external AppData path. **STOP.**
+   - Otherwise → use the **worktree-local** strategy. Team root = the directory that contains that `.squad/`. **STOP.**
+1. If no `.squad/` was found in this worktree, for example because the branch does not commit `.squad/`, use the **main-checkout** strategy. Discover the main working tree:
+   ```
+   git worktree list --porcelain
+   ```
+   The first `worktree` line is the main working tree. If it contains `.squad/`, Team root = that path. Apply its `config.json` overrides as in step 0.
+2. If neither the worktree nor the main working tree contains `.squad/`, there is no team yet. The coordinator enters Init Mode.
+3. Do all of this before the coordinator's Mode-Switch Check, which probes `{TEAM_ROOT}/.squad/team.md`.
 4. The user may override the strategy at any time (e.g., *"use main checkout for team state"* or *"keep team state in this worktree"*).
 
 **Passing the team root to agents:**

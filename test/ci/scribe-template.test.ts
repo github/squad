@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '../..');
 const content = readFileSync(resolve(ROOT, '.squad-templates/scribe-charter.md'), 'utf-8');
+/** Retired-phrase check; case-insensitive so a lowercased variant ("Scribe / logger") is still caught. */
+const containsRetired = (text: string, phrase: string) => text.toLowerCase().includes(phrase.toLowerCase());
 
 describe('Scribe charter — bounded durable-decision contract', () => {
   it('limits ownership to durable decisions and their inbox', () => {
@@ -91,6 +93,7 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
       'orchestration log via Scribe',
       'cross-agent context sharing',
       'Scribe / Logger',
+      'Session Logger',
       'Scribe or designated',
       // The charter forbids Scribe from committing state; commits belong to whoever commits the work.
       'Scribe commits',
@@ -107,12 +110,17 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
     expect(files.length).toBeGreaterThan(50);
     // Retired lines that carry variable text, such as the model in a spawn announcement
     // (`📋 Scribe ({model} · task-auto) — logging session`).
-    const retiredPatterns = [/\bScribe\b[^\n]*—\s*logging session/];
+    const retiredPatterns = [/\bScribe\b[^\n]*—\s*logging session/i];
     for (const file of files) {
       const text = read(file);
-      for (const phrase of retired) expect(text, `${file}: ${phrase}`).not.toContain(phrase);
+      for (const phrase of retired) expect(containsRetired(text, phrase), `${file}: ${phrase}`).toBe(false);
       for (const pattern of retiredPatterns) expect(text, `${file}: ${pattern}`).not.toMatch(pattern);
     }
+  });
+
+  it('the retired-phrase guard ignores case (#2686)', () => {
+    expect(containsRetired('| Scribe / logger / git / release / mechanical file ops |', 'Scribe / Logger')).toBe(true);
+    expect(containsRetired('| Scribe | session logger |', 'Session Logger')).toBe(true);
   });
 
   it('the retired-pattern guard catches the old model-selection example', () => {

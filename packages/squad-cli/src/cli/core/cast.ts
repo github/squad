@@ -610,7 +610,7 @@ function replaceSection(content: string, headings: string[], replacement: string
 function buildRoutingTable(members: CastMember[]): string {
   let table = `## Work Type → Agent\n\n| Work Type | Primary | Secondary |\n|-----------|---------|----------|\n`;
   for (const m of members) {
-    if (m.role === 'Session Logger' || m.role === 'Work Monitor' || m.role === 'RAI Reviewer') continue;
+    if (m.role === 'Decision Merger' || m.role === 'Session Logger' || m.role === 'Work Monitor' || m.role === 'RAI Reviewer') continue;
     table += `| ${m.scope} | ${m.name} | — |\n`;
   }
   return table;

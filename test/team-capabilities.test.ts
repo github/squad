@@ -35,7 +35,7 @@ const DEFAULT_TEAM_MD = `# Team
 | FIDO | Quality Owner | .squad/agents/fido/charter.md | ✅ Active |
 | RETRO | Security | .squad/agents/retro/charter.md | ✅ Active |
 | CONTROL | TypeScript Engineer | .squad/agents/control/charter.md | ✅ Active |
-| Scribe | Session Logger | .squad/agents/scribe/charter.md | 📋 Silent |
+| Scribe | Decision Merger | .squad/agents/scribe/charter.md | 📋 Silent |
 | Ralph | Work Monitor | .squad/agents/ralph/charter.md | 🔄 Monitor |
 `;
 

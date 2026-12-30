@@ -307,6 +307,12 @@ export interface RetiredFilePlan {
 }
 
 /**
+ * Previously shipped paths that upgrade must leave on disk even once retired, because
+ * projects may have filled them with their own data (#1972: custom-universe name pools).
+ */
+const RETIRED_BUT_KEPT_PREFIXES = ['.squad/templates/casting/'] as const;
+
+/**
  * Files Squad shipped in a previous upgrade (recorded in the shipped manifest) that this
  * version no longer ships. Unmodified copies are safe to remove; modified ones are only
  * reported (#2232). Without a manifest nothing can be proven, so nothing is retired.
@@ -318,6 +324,7 @@ export function planRetiredFiles(dest: string, plan: SquadOwnedPlan): RetiredFil
   const retired: RetiredFilePlan[] = [];
   for (const [relPath, hash] of Object.entries(manifest.files).sort(([a], [b]) => a.localeCompare(b))) {
     if (current.has(relPath)) continue;
+    if (RETIRED_BUT_KEPT_PREFIXES.some(prefix => relPath.startsWith(prefix))) continue;
     const absPath = path.join(dest, ...relPath.split('/'));
     const existing = readExistingText(absPath);
     if (existing === undefined) continue;
