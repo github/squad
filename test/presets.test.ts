@@ -1622,7 +1622,7 @@ describe('applyPreset()', () => {
       version: '1.0.0',
       description: 'Preset that ships built-in roles',
       agents: [
-        { name: 'scribe', role: 'Session Logger' },
+        { name: 'scribe', role: 'Decision Merger' },
         { name: 'ralph', role: 'Work Monitor' },
         { name: 'rai', role: 'RAI Reviewer' },
         { name: 'fact-checker', role: 'Fact Checker' },
@@ -1640,7 +1640,7 @@ describe('applyPreset()', () => {
     applyPreset('builtins', agentsDir);
 
     const teamMd = readFileSync(join(squadDir, 'team.md'), 'utf-8');
-    expect(teamMd).toContain('| scribe | Session Logger | `.squad/agents/scribe/charter.md` | 📋 Silent |');
+    expect(teamMd).toContain('| scribe | Decision Merger | `.squad/agents/scribe/charter.md` | 📋 Silent |');
     expect(teamMd).toContain('| ralph | Work Monitor | `.squad/agents/ralph/charter.md` | 🔄 Monitor |');
     expect(teamMd).toContain('| rai | RAI Reviewer | `.squad/agents/rai/charter.md` | 🛡️ RAI |');
     expect(teamMd).toContain('| fact-checker | Fact Checker | `.squad/agents/fact-checker/charter.md` | 🔍 Verifier |');

@@ -20,6 +20,7 @@ import { runUpgrade } from '@bradygaster/squad-cli/core/upgrade';
 import { CLIENT_IDS, type ClientContext } from '../../packages/squad-sdk/src/client/index.js';
 import { uninstallClients } from '../../packages/squad-sdk/src/client/adapters/index.js';
 import { runRosterCommand } from '../../packages/squad-cli/src/cli/commands/roster.js';
+import { migrateScribeRosterRole } from '../../packages/squad-cli/src/cli/core/team-md.js';
 
 const TEAM = `# Team
 
@@ -34,7 +35,7 @@ const TEAM = `# Team
 | Name | Role | Charter | Status |
 |------|------|---------|--------|
 | Picard | Lead | \`.squad/agents/picard/charter.md\` | ✅ Active |
-| Scribe | Session Logger | \`.squad/agents/scribe/charter.md\` | 📋 Silent |
+| Scribe | Decision Merger | \`.squad/agents/scribe/charter.md\` | 📋 Silent |
 | Ralph | Work Monitor | \`.squad/agents/ralph/charter.md\` | 🔄 Monitor |
 
 ## Human Members
@@ -105,6 +106,43 @@ describe('team.md optional built-in roster contract (#2298)', () => {
     expect(results.some((result) => result.action === 'error')).toBe(false);
     expect(readFileSync(teamPath)).toEqual(before);
   }, 30_000);
+
+  it.each([
+    ['LF', '\n'],
+    ['CRLF', '\r\n'],
+  ])('upgrade renames only Scribe\'s legacy Session Logger role in a %s roster (#2686)', async (_label, eol) => {
+    const legacy = TEAM
+      .replace('| Scribe | Decision Merger |', '| Scribe | Session Logger |')
+      .replace('| Ralph | Work Monitor |', '| Quill | Session Logger | `.squad/agents/quill/charter.md` | ✅ Active |\n| Ralph | Work Monitor |')
+      + '\nScribe was our Session Logger.\n';
+    const before = Buffer.from(legacy.replace(/\n/g, eol));
+    writeFileSync(teamPath, before);
+
+    await runUpgrade(root, { dryRun: true });
+    expect(readFileSync(teamPath)).toEqual(before);
+    expect(logs.join('\n')).toContain("Would rename Scribe's roster role");
+
+    await runUpgrade(root);
+    const expected = Buffer.from(
+      legacy.replace('| Scribe | Session Logger |', '| Scribe | Decision Merger |').replace(/\n/g, eol),
+    );
+    expect(readFileSync(teamPath)).toEqual(expected);
+
+    await runUpgrade(root);
+    expect(readFileSync(teamPath)).toEqual(expected);
+  }, 30_000);
+
+  it('the Scribe role migration matches case-insensitively and leaves customized roles alone', () => {
+    expect(migrateScribeRosterRole('| Name | Role |\n|---|---|\n| scribe | **session LOGGER** |\n'))
+      .toBe('| Name | Role |\n|---|---|\n| scribe | **Decision Merger** |\n');
+    for (const kept of [
+      '| Name | Role |\n|---|---|\n| Scribe | Session Logger & Historian |\n',
+      '| Role | Name |\n|---|---|\n| Scribe | Session Logger |\n',
+      '| Scribe | Session Logger |\n',
+    ]) {
+      expect(migrateScribeRosterRole(kept)).toBe(kept);
+    }
+  });
 
   it('explicit enable adds only requested rows and preserves equivalent or case-only rows', async () => {
     const custom = TEAM

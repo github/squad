@@ -261,6 +261,7 @@ export function getRoleEmoji(role: string): string {
     'security': '🔒',
     'graphic designer': '🎨',
     'vs code extension': '🧩',
+    'decision merger': '📋',
     'session logger': '📋',
     'work monitor': '🔄',
     'coordinator': '🎯',

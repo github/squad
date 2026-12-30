@@ -46,7 +46,7 @@ Economy mode is the opt-in `economy` quality profile. The default is `quality-fi
 | Docs, planning, triage, research | `claude-sonnet-5.5` (research: `claude-opus-5.5`) | `gpt-5.6-luna` |
 | Visual/design work requiring image analysis | `claude-opus-5.5` | `claude-sonnet-5.5` |
 | Architecture, code review, verification, security audits | `claude-opus-5.5` | `claude-sonnet-5.5` |
-| Scribe / logger / git / release / mechanical file ops | `claude-haiku-5.5` | `gpt-5.6-luna` |
+| Scribe (decision merging) / git / release / mechanical file ops | `claude-haiku-5.5` | `gpt-5.6-luna` |
 
 **Prefer `gpt-5.6-luna`** for all economy-mode tasks where cost is the priority. Cost ceilings (`maxCategory`) still apply. If the live model list does not include a mapped model, selection moves forward through its tier's fallback chain.
 

@@ -124,7 +124,7 @@ export interface BuiltinRosterRow {
 
 /** Built-ins available to a squad. Rai and Fact Checker remain explicit roster opt-ins. */
 export const BUILTIN_ROSTER_ROWS: readonly BuiltinRosterRow[] = [
-  { name: 'Scribe', role: 'Session Logger', dirName: 'scribe', status: '📋 Silent' },
+  { name: 'Scribe', role: 'Decision Merger', dirName: 'scribe', status: '📋 Silent' },
   { name: 'Ralph', role: 'Work Monitor', dirName: 'ralph', status: '🔄 Monitor' },
   { name: 'Rai', role: 'RAI Reviewer', dirName: 'rai', status: '🛡️ RAI' },
   { name: 'Fact Checker', role: "Devil's Advocate & Verification Agent", dirName: 'fact-checker', status: '🔍 Verifier' },
@@ -154,6 +154,42 @@ export function rosterHasBuiltin(content: string, row: BuiltinRosterRow): boolea
     if (cells.length > 0 && cellText(cells[0]!) === wanted) return true;
   }
   return false;
+}
+
+/**
+ * Rename Scribe's retired `Session Logger` role to `Decision Merger` (#2686). Only a table row whose
+ * Name cell is Scribe and whose Role cell is exactly the retired role (case-insensitive, ignoring
+ * markdown emphasis) changes, and only that cell's text; every other byte, including the EOL, is
+ * kept. A renamed Scribe or a customized role is the user's choice and is left alone. Idempotent.
+ */
+export function migrateScribeRosterRole(content: string): string {
+  // Odd indices hold the original line breaks, so mixed EOLs survive the rewrite.
+  const parts = content.split(/(\r?\n)/);
+  let roleIndex = -1;
+  let inTable = false;
+  let changed = false;
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i]!;
+    if (!line.trim().startsWith('|')) {
+      inTable = false;
+      continue;
+    }
+    const cells = splitRow(line);
+    if (!inTable) {
+      inTable = true;
+      roleIndex = cells.findIndex((cell) => cellText(cell) === 'role');
+      continue;
+    }
+    if (roleIndex < 1 || cellText(cells[0] ?? '') !== 'scribe') continue;
+    if (cellText(cells[roleIndex] ?? '') !== 'session logger') continue;
+    // Raw segments keep each cell's padding; segment 0 is the text before the leading pipe.
+    const segments = line.split('|');
+    const target = roleIndex + 1;
+    segments[target] = segments[target]!.replace(/session logger/i, 'Decision Merger');
+    parts[i] = segments.join('|');
+    changed = true;
+  }
+  return changed ? parts.join('') : content;
 }
 
 function renderRow(headerCells: string[], row: BuiltinRosterRow): string {

@@ -64,13 +64,13 @@ Invariant below requires every top-level file to be accounted for.
 
 ### Subtrees
 
-`squad init` copies this directory **recursively**, so every subtree below ships into
-`.squad/templates/` in a new project. None of them are stale, and none should be deleted
-wholesale — each has a distinct consumer.
+`squad init` copies this directory **recursively**, so every subtree below except the
+retired `casting/` ships into `.squad/templates/` in a new project. None of the shipped
+subtrees are stale, and none should be deleted wholesale — each has a distinct consumer.
 
 | Subtree | Kind | Consumer |
 |---------|------|----------|
-| `casting/` | Shipped data, no known consumer | Custom-universe character lists. No shipped template or skill references this directory, so nothing is known to read it at runtime — see #1972, which decides whether a consumer was lost or the directory is vestigial. Treat as unclassified: do not delete pending that outcome. `casting-reference.md` documents the casting algorithm itself. |
+| `casting/` | Retired — no longer shipped | Formerly held custom-universe character lists. Retired in #1972: custom universes take names from their source material under the rules in `casting-reference.md`, so new projects no longer receive this directory. `squad upgrade` neither reads nor removes an existing `.squad/templates/casting/`. |
 | `identity/` | Bootstrap template | Seeds `.squad/identity/now.md` and `wisdom.md`. Registered in `TEMPLATE_MANIFEST` under `identity/`. |
 | `scripts/` | User copy-source | Documented for users to copy from — `cp -r .squad/templates/scripts/notes/ scripts/notes/` (see the state-backends doc). |
 | `skills/` | Bootstrap template | Source for skills the `TEMPLATE_MANIFEST` installs **to `.github/skills/`** (destinations are `../.github/skills/...`). The installed copy under `.github/skills/` is what agents load. |
