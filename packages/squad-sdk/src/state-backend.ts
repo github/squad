@@ -1635,13 +1635,25 @@ export function configuredStateBackend(
   };
 }
 
-export function resolveStateBackend(squadDir: string, repoRoot: string, cliOverride?: StateBackendType): StateBackend {
+/**
+ * Creates the backend a squad dir asks for. When that fails it falls back to 'local' with a warning,
+ * unless `fallbackToLocal` is false: a linked team's state must not end up in the project's folder.
+ */
+export function resolveStateBackend(
+  squadDir: string,
+  repoRoot: string,
+  cliOverride?: StateBackendType,
+  options: { fallbackToLocal?: boolean } = {},
+): StateBackend {
   const { type: chosen, explicit: explicitBackend } = configuredStateBackend(squadDir, cliOverride);
   try {
     return createBackend(chosen, squadDir, repoRoot);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    // Always fall back to local with a warning — a broken backend should not
+    if (options.fallbackToLocal === false) {
+      throw new Error(`State backend '${chosen}' failed in ${repoRoot}: ${msg}`, { cause: err });
+    }
+    // Otherwise fall back to local with a warning — a broken backend should not
     // prevent Squad from starting. Operators can fix config without losing work.
     console.warn(`Warning: State backend '${chosen}' failed${explicitBackend ? ' (explicit)' : ''}: ${msg}. Falling back to 'local'.`);
     return new WorktreeBackend(squadDir);
