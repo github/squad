@@ -488,6 +488,28 @@ describe('SquadClient — Status Operations', () => {
     expect(models[0].id).toBe('claude-sonnet-4.5');
   });
 
+  it('should drop reasoning efforts Squad does not support when listing models', async () => {
+    const client = new SquadClient();
+    await client.connect();
+
+    const MockedCopilotClient = CopilotClient as unknown as ReturnType<typeof vi.fn>;
+    const instance = MockedCopilotClient.mock.results[0].value;
+    instance.listModels.mockResolvedValue([
+      { id: 'known', name: 'Known', supportedReasoningEfforts: ['low', 'xhigh', 'max'], defaultReasoningEffort: 'xhigh' },
+      { id: 'mixed', name: 'Mixed', supportedReasoningEfforts: ['minimal', 'medium', 'ultra'], defaultReasoningEffort: 'ultra' },
+      { id: 'none', name: 'None' },
+    ]);
+
+    const models = await client.listModels();
+
+    expect(models[0].supportedReasoningEfforts).toEqual(['low', 'xhigh', 'max']);
+    expect(models[0].defaultReasoningEffort).toBe('xhigh');
+    expect(models[1].supportedReasoningEfforts).toEqual(['medium']);
+    expect(models[1].defaultReasoningEffort).toBeUndefined();
+    expect(models[2].supportedReasoningEfforts).toBeUndefined();
+    expect(models[2].defaultReasoningEffort).toBeUndefined();
+  });
+
   it('should throw when calling operations while disconnected', async () => {
     const client = new SquadClient();
 
