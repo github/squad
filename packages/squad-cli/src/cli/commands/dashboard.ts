@@ -139,11 +139,22 @@ function alive(pid: number): boolean {
   }
 }
 
-function readLock(lock: string): string | undefined {
+interface LockFile {
+  content: string;
+  /** Tells this file from another one created later at the same path with the same content. */
+  id: string;
+}
+
+function readLock(lock: string): LockFile | undefined {
+  let fd: number | undefined;
   try {
-    return fs.readFileSync(lock, 'utf8');
+    fd = fs.openSync(lock, 'r');
+    const { ino, birthtimeNs, mtimeNs } = fs.fstatSync(fd, { bigint: true });
+    return { content: fs.readFileSync(fd, 'utf8'), id: `${ino}:${birthtimeNs}:${mtimeNs}` };
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -164,19 +175,22 @@ function createExclusive(file: string): string | undefined {
 }
 
 /**
- * Removes an abandoned `lock` that still holds `content`. Reading it again and removing it are two
+ * Removes an abandoned `lock` that is still the file `seen`. Reading it again and removing it are two
  * steps, so a second file lets one start do that at a time: another one could otherwise replace the
- * lock in between, and lose it. Does nothing when another start holds that file.
+ * lock in between, and lose it. Returns the error code when that second file can't be created.
  */
-function removeAbandonedLock(lock: string, content: string): void {
+function removeAbandonedLock(lock: string, seen: LockFile): string | undefined {
   const takeover = takeoverPath(lock);
-  if (createExclusive(takeover) !== undefined) return;
+  const denied = createExclusive(takeover);
+  if (denied !== undefined) return denied;
   try {
-    // A starter could have updated the lock since we read it.
-    if (readLock(lock) === content) fs.rmSync(lock, { force: true });
+    // A starter could have updated or replaced the lock since we read it.
+    const current = readLock(lock);
+    if (current?.id === seen.id && current.content === seen.content) fs.rmSync(lock, { force: true });
   } finally {
     fs.rmSync(takeover, { force: true });
   }
+  return undefined;
 }
 
 const takeoverPath = (lock: string) => `${lock}.takeover`;
@@ -190,7 +204,8 @@ export async function claimDashboardStart(root: string, timeoutMs = 15_000): Pro
   const lock = dashboardStatePath(root).replace(/\.json$/, '.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const deadline = performance.now() + timeoutMs;
-  let withoutPid: { content: string; since: number } | undefined;
+  let takeoverDenied: string | undefined;
+  let withoutPid: { file: LockFile; since: number } | undefined;
   for (;;) {
     const denied = createExclusive(lock);
     if (denied === undefined) {
@@ -202,34 +217,37 @@ export async function claimDashboardStart(root: string, timeoutMs = 15_000): Pro
         }
       };
     }
-    const content = readLock(lock);
+    const file = readLock(lock);
     const now = performance.now();
     let reason: string;
     if (denied !== 'EEXIST') {
       withoutPid = undefined;
       reason = `Could not create the lock (${denied}). Check that you can write to its folder`;
-    } else if (content === undefined) {
+    } else if (file === undefined) {
       withoutPid = undefined;
       reason = 'Could not read the lock. Check that the lock path is a readable file';
     } else {
-      const holder = Number.parseInt(content, 10);
+      const holder = Number.parseInt(file.content, 10);
       let abandoned: boolean;
       if (Number.isInteger(holder)) {
         withoutPid = undefined;
         abandoned = !alive(holder);
         reason = `PID ${holder} still holds the lock. Wait for that process to finish starting`;
       } else {
-        // Creating the lock and writing the PID are separate: only reclaim unchanged content
+        // Creating the lock and writing the PID are separate: only reclaim an unchanged file
         // without a PID after observing it for the full grace period.
-        if (withoutPid?.content !== content) withoutPid = { content, since: now };
+        if (withoutPid?.file.id !== file.id || withoutPid.file.content !== file.content) withoutPid = { file, since: now };
         abandoned = now - withoutPid.since > 2000;
         reason = 'The lock has no PID yet. Wait for the other start to finish';
       }
       if (abandoned) {
-        withoutPid = undefined;
-        if (now < deadline) removeAbandonedLock(lock, content);
+        const takeover = now < deadline ? removeAbandonedLock(lock, file) : undefined;
+        if (takeover === 'EPERM' || takeover === 'EACCES') takeoverDenied = takeover;
+        else if (now < deadline) takeoverDenied = undefined;
         // Held for an instant only, so one that is still there was probably left by a crash.
-        reason = fs.existsSync(takeoverPath(lock))
+        reason = takeoverDenied && !fs.existsSync(takeoverPath(lock))
+          ? `Could not create ${takeoverPath(lock)} (${takeoverDenied}). Check that you can write to its folder`
+          : fs.existsSync(takeoverPath(lock))
           ? `Another start was replacing the abandoned lock. If no other start is running, delete ${takeoverPath(lock)}`
           : 'The lock could not be safely reclaimed. Check for another dashboard start';
       }

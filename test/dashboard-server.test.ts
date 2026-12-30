@@ -352,9 +352,9 @@ describe('dashboard start lock', () => {
   describe('when creating the lock is denied (#2692)', () => {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
     const on = (value: string) => Object.defineProperty(process, 'platform', { ...platform, value });
-    /** Denies the first `times` attempts to create the lock. Returns the number of attempts so far. */
-    const deny = (code: string, times: number) => {
-      const lock = dashboardStatePath('/w').replace(/\.json$/, '.lock');
+    /** Denies the first `times` attempts to create the lock (or the file beside it). Returns the number of attempts so far. */
+    const deny = (code: string, times: number, suffix = '') => {
+      const lock = dashboardStatePath('/w').replace(/\.json$/, '.lock') + suffix;
       const write = fs.writeFileSync;
       let attempts = 0;
       vi.spyOn(fs, 'writeFileSync').mockImplementation((...args) => {
@@ -389,6 +389,18 @@ describe('dashboard start lock', () => {
       expect(await result).toMatchObject({ message: expect.stringMatching(/Could not create the lock \(EPERM\)/) });
     });
 
+    it('reports it for the takeover file too, not as another start', async () => {
+      on('win32');
+      const lock = dashboardStatePath('/w').replace(/\.json$/, '.lock');
+      fs.mkdirSync(path.dirname(lock), { recursive: true });
+      fs.writeFileSync(lock, `${spawnSync(process.execPath, ['-e', '']).pid}\n`);
+      deny('EPERM', Infinity, '.takeover');
+      const result = claimDashboardStart('/w', 125).catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(await result).toMatchObject({ message: expect.stringContaining(`Could not create ${lock}.takeover (EPERM)`) });
+      fs.rmSync(lock);
+    });
+
     it('fails at once elsewhere, where it is never a pending removal', async () => {
       on('linux');
       const attempts = deny('EACCES', Infinity);
@@ -415,6 +427,38 @@ describe('dashboard start lock', () => {
     afterEach(() => {
       vi.restoreAllMocks();
       vi.useRealTimers();
+    });
+
+    it('names the takeover file to delete when a crash left both behind', async () => {
+      const takeover = `${lock}.takeover`;
+      fs.writeFileSync(takeover, '');
+      const result = claimDashboardStart('/w').catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(15_100);
+      expect(await result).toMatchObject({ message: expect.stringContaining(`delete ${takeover}`) });
+      fs.rmSync(takeover);
+    });
+
+    it('is not mistaken for a new empty lock that replaced it just before the removal', async () => {
+      const write = fs.writeFileSync;
+      let replaced = false;
+      vi.spyOn(fs, 'writeFileSync').mockImplementation((...args) => {
+        if (args[0] === `${lock}.takeover` && !replaced) {
+          replaced = true;
+          // Another start took over in between: its lock is empty too, for now.
+          fs.renameSync(lock, `${lock}.old`);
+          write(lock, '');
+          fs.rmSync(`${lock}.old`);
+        }
+        return write(...args);
+      });
+      const next = claim();
+      await vi.advanceTimersByTimeAsync(2200);
+      expect(replaced).toBe(true);
+      expect(fs.existsSync(lock)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(claimed).toBe(false); // the new lock gets its own grace period
+      await vi.advanceTimersByTimeAsync(2000);
+      (await next)();
     });
 
     it('belongs to a start that is just claiming it', async () => {
@@ -453,7 +497,7 @@ describe('dashboard start lock', () => {
       const reads = vi.spyOn(fs, 'readFileSync').mockImplementation(((...a: unknown[]) => {
         const content = read(...a);
         // The first read past the limit still sees it empty; the owner writes right after it.
-        if (a[0] === lock && content === '' && performance.now() - start > 2000) fs.writeFileSync(lock, `${process.pid}\n`);
+        if ((a[0] === lock || typeof a[0] === 'number') && content === '' && performance.now() - start > 2000) fs.writeFileSync(lock, `${process.pid}\n`);
         return content;
       }) as typeof fs.readFileSync);
       const start = performance.now() - 1900;
