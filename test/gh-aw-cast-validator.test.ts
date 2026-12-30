@@ -1166,7 +1166,7 @@ describe('GH-AW Cast final-tree validator', () => {
       '.squad/team.md',
       teamMarkdown().replace(
         '## Built-in Support Agents',
-        '| Scribe | Session Logger | `.squad/agents/scribe/charter.md` | Silent |\n\n## Built-in Support Agents',
+        '| Scribe | Decision Merger | `.squad/agents/scribe/charter.md` | Silent |\n\n## Built-in Support Agents',
       ),
     );
     const result = validate(fixture.root, fixture.payload);
@@ -1371,7 +1371,7 @@ describe('GH-AW Cast final-tree validator', () => {
       '.github/agents/squad.agent.md',
       coordinatorMarkdown().replace(
         '### Available specialists\n\n| Agent | Role | Authority | Focus |\n| --- | --- | --- | --- |\n',
-        '### Available specialists\n\n| Agent | Role | Authority | Focus |\n| --- | --- | --- | --- |\n| Scribe | Session Logger | Assigned domain | Session Logger |\n',
+        '### Available specialists\n\n| Agent | Role | Authority | Focus |\n| --- | --- | --- | --- |\n| Scribe | Decision Merger | Assigned domain | Decision Merger |\n',
       ),
     );
     const result = validate(fixture.root, fixture.payload);

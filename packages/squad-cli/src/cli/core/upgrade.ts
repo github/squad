@@ -25,6 +25,7 @@ import { fatal, fatalNoSquad } from './errors.js';
 import { detectSquadDir } from './detect-squad-dir.js';
 import { TEMPLATE_MANIFEST, getTemplatesDir } from './templates.js';
 import { runMigrations } from './migrations.js';
+import { migrateScribeRosterRole } from './team-md.js';
 import { scrubEmails } from './email-scrub.js';
 import { getPackageVersion, stampVersion, readInstalledVersion } from './version.js';
 import { projectSquadStateMcpSpec, resolveCommittedSquadStateMcpSpec, type SquadStateMcpSpec } from './mcp-spec.js';
@@ -1150,12 +1151,32 @@ function preflightCastingPair(dest: string, templatesDir: string, filesUpdated: 
 }
 
 /**
- * Built-in agent housekeeping that must happen BEFORE the coordinator file is rendered:
- * migrate `agents/Rai/` → `agents/rai/` and scaffold missing built-in charters. team.md is
- * user-owned and is changed only by the explicit `squad roster` command.
+ * Rename Scribe's retired `Session Logger` roster role in team.md (#2686). Touches only the
+ * Scribe row's Role cell when it still holds that exact role; see `migrateScribeRosterRole`.
  */
-function prepareBuiltinAgents(dest: string, templatesDir: string, filesUpdated: string[]): void {
+function migrateScribeRole(squadDir: string, options: { dryRun?: boolean } = {}): boolean {
+  const teamMdPath = path.join(squadDir, 'team.md');
+  if (!storage.existsSync(teamMdPath)) return false;
+  const before = storage.readSync(teamMdPath);
+  if (before === undefined) return false;
+  const after = migrateScribeRosterRole(before);
+  if (after === before) return false;
+  if (!options.dryRun) storage.writeSync(teamMdPath, after);
+  return true;
+}
+
+/**
+ * Built-in agent housekeeping that must happen BEFORE the coordinator file is rendered:
+ * migrate `agents/Rai/` → `agents/rai/`, scaffold missing built-in charters and rename Scribe's
+ * retired roster role. Otherwise team.md is user-owned and is changed only by the explicit
+ * `squad roster` command.
+ */
+function prepareBuiltinAgents(dest: string, squadDir: string, templatesDir: string, filesUpdated: string[]): void {
   if (linkedTeamSquadDir(dest) !== null) return; // The built-ins' charters live in the linked team repository.
+  if (migrateScribeRole(squadDir)) {
+    success("renamed Scribe's roster role in team.md: Session Logger → Decision Merger");
+    filesUpdated.push('team.md');
+  }
   const raiMigration = migrateLegacyRaiAgent(dest);
   if (raiMigration.migrated.length > 0) {
     success(`migrated .squad/agents/Rai/ → .squad/agents/rai/${raiMigration.recordedInGit ? ' (recorded with git mv)' : ''}`);
@@ -1687,6 +1708,9 @@ export async function runUpgrade(dest: string, options: UpgradeOptions = {}): Pr
     } else {
       warnCastingRepairSkipped('Would not backfill .squad/casting/registry.json from .squad/team.md', backfill);
     }
+    if (linkedTeamSquadDir(dest) === null && migrateScribeRole(squadDirInfo.path, { dryRun: true })) {
+      info("Would rename Scribe's roster role in .squad/team.md: Session Logger → Decision Merger (only that cell changes).");
+    }
     const templatesDir = getTemplatesDir();
     const agentSrc = path.join(templatesDir, 'squad.agent.md.template');
     if (storage.existsSync(agentSrc)) {
@@ -1744,7 +1768,7 @@ export async function runUpgrade(dest: string, options: UpgradeOptions = {}): Pr
     // The casting pair must exist BEFORE the coordinator is written: syncTeamCapabilities reads it
     // to render the <!-- squad:capabilities --> block, so a 0.9.x project (empty casting/) would
     // otherwise get the block only on the SECOND upgrade (F4, upgrade matrix).
-    prepareBuiltinAgents(dest, templatesDir, filesUpdated);
+    prepareBuiltinAgents(dest, squadDirInfo.path, templatesDir, filesUpdated);
     if (!castingMigrationFailure) preflightCastingPair(dest, templatesDir, filesUpdated);
 
     // Refresh squad.agent.md
@@ -1780,7 +1804,7 @@ export async function runUpgrade(dest: string, options: UpgradeOptions = {}): Pr
   }
 
   // See preflightCastingPair: the capabilities block needs the casting pair first (F4).
-  prepareBuiltinAgents(dest, templatesDir, filesUpdated);
+  prepareBuiltinAgents(dest, squadDirInfo.path, templatesDir, filesUpdated);
   if (!castingMigrationFailure) preflightCastingPair(dest, templatesDir, filesUpdated);
 
   storage.mkdirSync(path.dirname(agentDest), { recursive: true });
