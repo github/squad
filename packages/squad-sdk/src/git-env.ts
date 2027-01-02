@@ -45,22 +45,19 @@ export function hasOwnGitEntry(dir: string): boolean {
   }
 }
 
-/** Repositories of linked teams, which are not the one this process was started for. */
-const linkedTeamRepos = new Set<string>();
-
-/** Marks `repo` as a linked team's repository. From then on, `repoGitEnv` isolates calls into it. */
-export function markLinkedTeamRepo(repo: string): void {
-  linkedTeamRepos.add(path.resolve(repo));
+/** A repository and whether this operation targets it as a linked team's state store. */
+export interface RepoGitTarget {
+  readonly cwd: string;
+  readonly linked: boolean;
 }
 
 /**
- * The environment for a git command run with `repo` as its working directory. In a linked team's
+ * The environment for a git command run against a state target. In a linked team's
  * repository, git must act on that repository even inside a hook of another one (#2685), and must
  * fail rather than find a repository further up when the team's own is gone. Everywhere else the
- * environment is left alone: an inherited GIT_DIR or GIT_OBJECT_DIRECTORY is meant for that repository.
+ * environment is left alone, even if the same directory was used as a linked team earlier.
  */
-export function repoGitEnv(repo: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const dir = path.resolve(repo);
-  if (!linkedTeamRepos.has(dir)) return { ...env };
-  return { ...withoutRepoLocation(env), GIT_CEILING_DIRECTORIES: path.dirname(dir) };
+export function repoGitEnv(target: RepoGitTarget, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (!target.linked) return { ...env };
+  return { ...withoutRepoLocation(env), GIT_CEILING_DIRECTORIES: path.dirname(path.resolve(target.cwd)) };
 }

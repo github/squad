@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clearResolveSquadCache, resolveSquadState } from '../packages/squad-sdk/src/resolution.js';
-import { markLinkedTeamRepo, repoGitEnv } from '../packages/squad-sdk/src/git-env.js';
+import { repoGitEnv } from '../packages/squad-sdk/src/git-env.js';
 import { runSync } from '../packages/squad-cli/src/cli/commands/sync.js';
 import { runNotesPromote } from '../packages/squad-cli/src/cli/commands/notes.js';
 
@@ -39,8 +39,8 @@ function initRepo(dir: string): void {
   git(dir, 'commit', '-q', '-m', 'init');
 }
 
-const stateRefs = (repo: string) =>
-  git(repo, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/squad-state', 'refs/remotes', 'refs/notes', 'refs/squad-fetch');
+const stateRefs = (repo: string, ...gitOptions: string[]) =>
+  git(repo, ...gitOptions, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/squad-state', 'refs/remotes', 'refs/notes', 'refs/squad-fetch');
 
 /** What git exports to a hook that runs in the project. */
 function enterProjectHook(): void {
@@ -165,6 +165,24 @@ describe('a linked team\'s git calls ignore an inherited GIT_DIR (#2685)', () =>
     expect(stateRefs(project)).toBe('');
   });
 
+  it('preserves the inherited override when a previously linked repo is used unlinked', () => {
+    const linkedBackend = resolveSquadState(project)!.backend;
+    writeFileSync(join(team, '.squad', 'config.json'), JSON.stringify({ version: 1, stateBackend: 'orphan' }));
+    clearResolveSquadCache();
+    const other = join(root, 'other');
+    initRepo(other);
+    vi.stubEnv('GIT_DIR', join(other, '.git'));
+
+    resolveSquadState(team)!.backend.write('unlinked.md', '# Unlinked\n');
+    linkedBackend.write('linked.md', '# Linked\n');
+
+    expect(git(other, 'show', 'squad-state:unlinked.md')).toBe('# Unlinked');
+    expect(git(team, 'show', 'squad-state:linked.md')).toBe('# Linked');
+    expect(git(team, 'ls-tree', '--name-only', 'squad-state')).toBe('linked.md');
+    expect(git(other, 'ls-tree', '--name-only', 'squad-state')).toBe('unlinked.md');
+    expect(stateRefs(project)).toBe('');
+  });
+
   it('a team dir without a repository is still refused', () => {
     rmSync(join(team, '.git'), { recursive: true, force: true });
     enterProjectHook();
@@ -193,9 +211,9 @@ describe('a linked team\'s git calls ignore an inherited GIT_DIR (#2685)', () =>
       enterProjectHook();
       await runSync({ direction: 'push', cwd: project, quiet: true });
 
-      expect(git(teamRemote, 'rev-parse', 'refs/heads/squad-state')).toBe(git(team, 'rev-parse', 'refs/heads/squad-state'));
-      expect(git(teamRemote, 'rev-parse', 'refs/notes/squad')).toBe(git(team, 'rev-parse', 'refs/notes/squad'));
-      expect(stateRefs(join(root, 'project.git'))).toBe('');
+      expect(git(root, '--git-dir', teamRemote, 'rev-parse', 'refs/heads/squad-state')).toBe(git(team, 'rev-parse', 'refs/heads/squad-state'));
+      expect(git(root, '--git-dir', teamRemote, 'rev-parse', 'refs/notes/squad')).toBe(git(team, 'rev-parse', 'refs/notes/squad'));
+      expect(stateRefs(root, '--git-dir', join(root, 'project.git'))).toBe('');
     });
 
     it('a fresh clone adopts the published state, and squad sync pulls into the team repo', async () => {
@@ -225,19 +243,17 @@ describe('repoGitEnv', () => {
   it('drops what relocates a repository and keeps the rest', () => {
     const env = Object.fromEntries(LOCATION_VARS.map((name) => [name, 'x']));
     const kept = { PATH: '/bin', GIT_SSH_COMMAND: 'ssh -i key', GIT_CONFIG_COUNT: '0', GIT_AUTHOR_NAME: 'A' };
-    markLinkedTeamRepo(team);
-    expect(repoGitEnv(team, { ...env, ...kept })).toEqual({ ...kept, GIT_CEILING_DIRECTORIES: root });
+    expect(repoGitEnv({ cwd: team, linked: true }, { ...env, ...kept })).toEqual({ ...kept, GIT_CEILING_DIRECTORIES: root });
   });
 
   it('leaves the environment alone for any repository but a linked team\'s', () => {
     const env = { GIT_DIR: '/elsewhere/.git', PATH: '/bin' };
-    expect(repoGitEnv(project, env)).toEqual(env);
+    expect(repoGitEnv({ cwd: project, linked: false }, env)).toEqual(env);
   });
 
   it('matches names the way the platform does: in any case only on Windows', () => {
-    markLinkedTeamRepo(team);
     const ceiling = { GIT_CEILING_DIRECTORIES: root };
     const expected = process.platform === 'win32' ? { Path: 'y', ...ceiling } : { Git_Dir: 'x', Path: 'y', ...ceiling };
-    expect(repoGitEnv(team, { Git_Dir: 'x', Path: 'y' })).toEqual(expected);
+    expect(repoGitEnv({ cwd: team, linked: true }, { Git_Dir: 'x', Path: 'y' })).toEqual(expected);
   });
 });

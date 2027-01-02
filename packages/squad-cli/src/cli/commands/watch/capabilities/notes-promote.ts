@@ -38,12 +38,12 @@ function parseConfig(raw: Record<string, unknown>): NotesPromoteConfig {
 }
 
 /** List `refs/notes/squad/*` short names present in the repo. */
-function listSquadNotesRefs(repoRoot: string): string[] {
+function listSquadNotesRefs(repoRoot: string, linked: boolean): string[] {
   try {
     const out = execFileSync(
       'git',
       ['for-each-ref', '--format=%(refname)', 'refs/notes/squad/'],
-      { cwd: repoRoot, env: repoGitEnv(repoRoot), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env: repoGitEnv({ cwd: repoRoot, linked }), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
     return out
       .split('\n')
@@ -99,7 +99,7 @@ export class NotesPromoteCapability implements WatchCapability {
       if (!(target.backend instanceof TwoLayerBackend)) {
         return { success: true, summary: `notes-promote: skipped (backend=${target.backend.name})` };
       }
-      refs = listSquadNotesRefs(target.repoRoot);
+      refs = listSquadNotesRefs(target.repoRoot, target.linked);
       if (refs.length === 0) {
         return { success: true, summary: 'notes-promote: no squad notes refs' };
       }

@@ -27,7 +27,7 @@ import type { StorageProvider, StorageStats } from './storage/storage-provider.j
 import { StateKeyConflictError, StateBackendUncertaintyError } from './storage/storage-error.js';
 import type { BackendStateStore } from './backend/types.js';
 import { stripUtf8Bom } from './config/json-file.js';
-import { repoGitEnv } from './git-env.js';
+import { repoGitEnv, type RepoGitTarget } from './git-env.js';
 
 const storage = new FSStorageProvider();
 
@@ -63,11 +63,11 @@ function sleepSync(ms: number): void {
  * Execute a git command with retry for transient errors.
  * Throws on failure after exhausting retries.
  */
-function gitExecWithRetry(args: string[], cwd: string, trimOutput = true): string {
+function gitExecWithRetry(args: string[], target: RepoGitTarget, trimOutput = true): string {
   let lastError: unknown;
   for (let attempt = 0; attempt <= RETRY_MAX; attempt++) {
     try {
-      const raw = execFileSync('git', args, { cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER });
+      const raw = execFileSync('git', args, { cwd: target.cwd, env: repoGitEnv(target), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER });
       return trimOutput ? raw.trim() : raw;
     } catch (err: unknown) {
       lastError = err;
@@ -87,11 +87,11 @@ function gitExecWithRetry(args: string[], cwd: string, trimOutput = true): strin
  * Execute a git command with stdin input and retry for transient errors.
  * Throws on failure after exhausting retries.
  */
-function gitExecWithInputAndRetry(args: string[], cwd: string, input: string): string {
+function gitExecWithInputAndRetry(args: string[], target: RepoGitTarget, input: string): string {
   let lastError: unknown;
   for (let attempt = 0; attempt <= RETRY_MAX; attempt++) {
     try {
-      return execFileSync('git', args, { cwd, env: repoGitEnv(cwd), input, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER }).trim();
+      return execFileSync('git', args, { cwd: target.cwd, env: repoGitEnv(target), input, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER }).trim();
     } catch (err: unknown) {
       lastError = err;
       const stderr = (err as { stderr?: string }).stderr ?? '';
@@ -255,9 +255,9 @@ export class CircuitBreaker {
  * string split on whitespace, which silently mangled any argument containing a
  * space (commit messages, paths with spaces, etc.).
  */
-function gitExecMaybeMissing(args: string[], cwd: string, trimOutput = true): string | null {
+function gitExecMaybeMissing(args: string[], target: RepoGitTarget, trimOutput = true): string | null {
   try {
-    return gitExecWithRetry(args, cwd, trimOutput);
+    return gitExecWithRetry(args, target, trimOutput);
   } catch (err: unknown) {
     if (isExpectedMissing(err)) return null;
     const stderr = (err as { stderr?: string }).stderr ?? '';
@@ -272,9 +272,9 @@ function gitExecMaybeMissing(args: string[], cwd: string, trimOutput = true): st
  *
  * NOTE: `args` is an array, NOT a space-separated string (see gitExecMaybeMissing).
  */
-function gitExecOrThrow(args: string[], cwd: string): string {
+function gitExecOrThrow(args: string[], target: RepoGitTarget): string {
   try {
-    return gitExecWithRetry(args, cwd);
+    return gitExecWithRetry(args, target);
   } catch (err: unknown) {
     const stderr = (err as { stderr?: string }).stderr ?? '';
     const msg = err instanceof Error ? err.message : String(err);
@@ -295,10 +295,10 @@ function gitExecOrThrow(args: string[], cwd: string): string {
  * Any failure, mismatch, or bare/ambiguous repository fails closed with
  * {@link StateBackendUncertaintyError} — never a silent fallback.
  */
-function assertRepositoryIdentity(cwd: string, operation: string): void {
+function assertRepositoryIdentity(target: RepoGitTarget, operation: string): void {
   let toplevel: string;
   try {
-    toplevel = gitExecOrThrow(['rev-parse', '--show-toplevel'], cwd);
+    toplevel = gitExecOrThrow(['rev-parse', '--show-toplevel'], target);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new StateBackendUncertaintyError(operation, `repository inaccessible: ${msg}`);
@@ -315,7 +315,7 @@ function assertRepositoryIdentity(cwd: string, operation: string): void {
   let expected: string;
   try {
     actual = fsRealpathSync(path.resolve(toplevel));
-    expected = fsRealpathSync(path.resolve(cwd));
+    expected = fsRealpathSync(path.resolve(target.cwd));
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException).code ?? 'UNKNOWN';
     throw new StateBackendUncertaintyError(
@@ -390,7 +390,7 @@ const GIT_UPDATE_REF_CAS_RE = /is at .* but expected|cannot lock ref|reference a
  * Returns `{ ok: true }` on success, `{ ok: false, stderr }` on CAS conflict,
  * and re-throws any non-CAS git failure (corruption, permission, etc.).
  */
-function tryUpdateRef(ref: string, newSha: string, expectedOldSha: string | null, cwd: string): { ok: boolean; stderr: string } {
+function tryUpdateRef(ref: string, newSha: string, expectedOldSha: string | null, target: RepoGitTarget): { ok: boolean; stderr: string } {
   if (_casInjector) {
     const forced = _casInjector(ref);
     if (forced) return forced;
@@ -398,7 +398,7 @@ function tryUpdateRef(ref: string, newSha: string, expectedOldSha: string | null
   const expected = expectedOldSha ?? GIT_NULL_OID;
   try {
     execFileSync('git', ['update-ref', ref, newSha, expected], {
-      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER,
+      cwd: target.cwd, env: repoGitEnv(target), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER,
     });
     return { ok: true, stderr: '' };
   } catch (err: unknown) {
@@ -423,7 +423,9 @@ export function _setCasInjectorForTesting(fn: ((ref: string) => { ok: boolean; s
  * Internal CAS primitive — exported for unit tests only.
  * @internal
  */
-export const _tryUpdateRefForTesting = tryUpdateRef;
+export function _tryUpdateRefForTesting(ref: string, newSha: string, expectedOldSha: string | null, cwd: string): { ok: boolean; stderr: string } {
+  return tryUpdateRef(ref, newSha, expectedOldSha, { cwd, linked: false });
+}
 
 // ── Backends ────────────────────────────────────────────────────────
 
@@ -565,6 +567,7 @@ function normalizeKey(relativePath: string): string {
 export class GitNotesBackend implements StateBackend {
   readonly name = 'git-notes';
   private readonly cwd: string;
+  private readonly target: RepoGitTarget;
   private readonly ref = 'squad';
   private readonly breaker = new CircuitBreaker();
   private _rootCommit: string | undefined;
@@ -574,22 +577,23 @@ export class GitNotesBackend implements StateBackend {
    * @param options.mirrorOf the orphan branch that holds the authoritative state when this
    *   notes ref is only its mirror (two-layer). It changes the recovery advice for unreadable notes.
    */
-  constructor(repoRoot: string, options: { mirrorOf?: string } = {}) {
+  constructor(repoRoot: string, options: { mirrorOf?: string; linked?: boolean } = {}) {
     this.cwd = repoRoot;
+    this.target = { cwd: this.cwd, linked: options.linked ?? false };
     this.mirrorOf = options.mirrorOf;
   }
 
   /** Returns the root commit SHA — a stable anchor that never moves. Cached after first call. */
   private rootCommit(): string {
     if (!this._rootCommit) {
-      this._rootCommit = gitExecOrThrow(['rev-list', '--max-parents=0', 'HEAD'], this.cwd);
+      this._rootCommit = gitExecOrThrow(['rev-list', '--max-parents=0', 'HEAD'], this.target);
     }
     return this._rootCommit;
   }
 
   /** Resolve the current SHA of refs/notes/<ref>, or null if it doesn't exist. */
   private readNotesRef(): string | null {
-    return gitExecMaybeMissing(['rev-parse', '--verify', `refs/notes/${this.ref}`], this.cwd);
+    return gitExecMaybeMissing(['rev-parse', '--verify', `refs/notes/${this.ref}`], this.target);
   }
 
   /**
@@ -612,7 +616,7 @@ export class GitNotesBackend implements StateBackend {
     // newest readable one isn't necessarily complete (before #1211 a write after damage kept only its
     // own key), and for a mirror it can bring back deleted keys, so point at the script that knows both.
     const mirrored = this.mirrorOf !== undefined
-      && gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.mirrorOf}`], this.cwd) !== null;
+      && gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.mirrorOf}`], this.target) !== null;
     const hint = (mirrored
       ? `This ref only mirrors the '${this.mirrorOf}' branch, which still holds the full state. `
       : `The notes history (git log refs/notes/${this.ref}) still holds earlier versions. `) +
@@ -620,7 +624,7 @@ export class GitNotesBackend implements StateBackend {
       `${STATE_REPAIR_GUIDE}. It ${mirrored ? `rebuilds the note from '${this.mirrorOf}'` : 'rebuilds the note from its readable versions'} ` +
       `and backs up the ref first. Don't put back an older version by hand: it can lack entries or bring back deleted ones. ` +
       `If the ref was pushed, push the repaired ref before the next squad sync.`;
-    const raw = gitExecMaybeMissing(['show', `${refSha}:${anchor}`], this.cwd, false);
+    const raw = gitExecMaybeMissing(['show', `${refSha}:${anchor}`], this.target, false);
     if (raw === null) {
       // No note on the anchor. That is empty state only if the notes tree is empty too: in a
       // shallow clone the anchor is the shallow boundary, not the real root, and a missing blob
@@ -628,7 +632,7 @@ export class GitNotesBackend implements StateBackend {
       // Only a tree that lists nothing is empty state; one that can't be read is not.
       let notes: string;
       try {
-        notes = gitExecOrThrow(['ls-tree', '--full-tree', '--name-only', refSha], this.cwd);
+        notes = gitExecOrThrow(['ls-tree', '--full-tree', '--name-only', refSha], this.target);
       } catch (err: unknown) {
         // Git ran and couldn't read the tree. Anything else (git didn't start, no permission) is an
         // ordinary failure, not damaged state, and restoring a note wouldn't fix it.
@@ -636,7 +640,7 @@ export class GitNotesBackend implements StateBackend {
         throw new StateBackendCorruptionError(location, `the ref's notes tree can't be read (${gitFailureSummary(err)})`, hint, { cause: err });
       }
       if (!notes) return Object.create(null) as Record<string, string>;
-      const shallow = gitExecMaybeMissing(['rev-parse', '--is-shallow-repository'], this.cwd) === 'true';
+      const shallow = gitExecMaybeMissing(['rev-parse', '--is-shallow-repository'], this.target) === 'true';
       if (shallow) {
         // The cached anchor is the shallow boundary: forget it, so a retry after unshallowing finds the real root.
         this._rootCommit = undefined;
@@ -683,15 +687,15 @@ export class GitNotesBackend implements StateBackend {
     let treeSha: string;
     let commitSha: string;
     try {
-      blobSha = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.cwd, json);
-      treeSha = gitExecWithInputAndRetry(['mktree'], this.cwd, `100644 blob ${blobSha}\t${anchor}\n`);
+      blobSha = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.target, json);
+      treeSha = gitExecWithInputAndRetry(['mktree'], this.target, `100644 blob ${blobSha}\t${anchor}\n`);
       const parentArgs = expectedOldRefSha ? ['-p', expectedOldRefSha] : [];
-      commitSha = gitExecWithRetry(['commit-tree', treeSha, ...parentArgs, '-m', 'Update squad state'], this.cwd);
+      commitSha = gitExecWithRetry(['commit-tree', treeSha, ...parentArgs, '-m', 'Update squad state'], this.target);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(`git-notes backend: failed to build notes commit — ${msg}`);
     }
-    return tryUpdateRef(`refs/notes/${this.ref}`, commitSha, expectedOldRefSha, this.cwd);
+    return tryUpdateRef(`refs/notes/${this.ref}`, commitSha, expectedOldRefSha, this.target);
   }
 
   /**
@@ -779,7 +783,7 @@ export class GitNotesBackend implements StateBackend {
     const conflict = this.breaker.execute<boolean>(() => {
       // Verify the git repo is still accessible AND that this backend is scoped
       // to its own repository root before starting.
-      assertRepositoryIdentity(this.cwd, `git-notes:createIfAbsent(${key})`);
+      assertRepositoryIdentity(this.target, `git-notes:createIfAbsent(${key})`);
 
       let lastStderr = '';
       for (let attempt = 0; attempt < CAS_MAX_ATTEMPTS; attempt++) {
@@ -821,17 +825,20 @@ export class GitNotesBackend implements StateBackend {
 export class OrphanBranchBackend implements StateBackend {
   readonly name = 'orphan';
   private readonly cwd: string;
+  private readonly target: RepoGitTarget;
   private readonly branch: string;
   private readonly breaker = new CircuitBreaker();
-  constructor(repoRoot: string, branch = 'squad-state') {
-    this.cwd = repoRoot; this.branch = branch;
+  constructor(repoRoot: string, branch = 'squad-state', linked = false) {
+    this.cwd = repoRoot;
+    this.target = { cwd: this.cwd, linked };
+    this.branch = branch;
   }
 
   private ensureBranch(): void {
-    if (gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd)) return;
+    if (gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target)) return;
     let tree: string;
     try {
-      tree = gitExecWithInputAndRetry(['mktree'], this.cwd, '');
+      tree = gitExecWithInputAndRetry(['mktree'], this.target, '');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(`orphan backend: failed to create empty tree — ${msg}`);
@@ -840,7 +847,7 @@ export class OrphanBranchBackend implements StateBackend {
     try {
       commit = gitExecWithRetry(
         ['commit-tree', tree, '-m', 'Initialize squad-state branch'],
-        this.cwd,
+        this.target,
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -849,17 +856,17 @@ export class OrphanBranchBackend implements StateBackend {
     // CAS create: succeeds only if the ref still doesn't exist. If a concurrent
     // writer created it between our check and now, fall through silently — the
     // caller's mutation loop will pick up the new head on its next iteration.
-    const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, commit, null, this.cwd);
+    const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, commit, null, this.target);
     if (!writeResult.ok) {
       // Re-verify someone else created it; if so, we're done.
-      if (gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd)) return;
+      if (gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target)) return;
       throw new Error(`orphan backend: failed to initialize branch — ${writeResult.stderr}`);
     }
   }
 
   read(relativePath: string): string | undefined {
     return this.breaker.execute(() => {
-      const result = gitExecMaybeMissing(['show', `${this.branch}:${normalizeKey(relativePath)}`], this.cwd, false);
+      const result = gitExecMaybeMissing(['show', `${this.branch}:${normalizeKey(relativePath)}`], this.target, false);
       return result ?? undefined;
     }, `orphan:read(${relativePath})`);
   }
@@ -872,7 +879,7 @@ export class OrphanBranchBackend implements StateBackend {
       // Blob is content-addressed, so hash once outside the CAS loop.
       let blobHash: string;
       try {
-        blobHash = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.cwd, content);
+        blobHash = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.target, content);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(`orphan backend: failed to hash content for ${key} — ${msg}`);
@@ -881,13 +888,13 @@ export class OrphanBranchBackend implements StateBackend {
       let lastStderr = '';
       for (let attempt = 0; attempt < CAS_MAX_ATTEMPTS; attempt++) {
         // Re-read the ref every iteration so we rebuild on top of the latest tree.
-        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd);
+        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target);
         let currentTree: string;
         if (parentCommit) {
-          const treeResult = gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.cwd);
-          currentTree = treeResult ?? gitExecWithInputAndRetry(['mktree'], this.cwd, '');
+          const treeResult = gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.target);
+          currentTree = treeResult ?? gitExecWithInputAndRetry(['mktree'], this.target, '');
         } else {
-          try { currentTree = gitExecWithInputAndRetry(['mktree'], this.cwd, ''); }
+          try { currentTree = gitExecWithInputAndRetry(['mktree'], this.target, ''); }
           catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             throw new Error(`orphan backend: failed to create empty tree — ${msg}`);
@@ -900,14 +907,14 @@ export class OrphanBranchBackend implements StateBackend {
           const parentArgs = parentCommit ? ['-p', parentCommit] : [];
           newCommit = gitExecWithRetry(
             ['commit-tree', newTree, ...parentArgs, '-m', `Update ${key}`],
-            this.cwd,
+            this.target,
           );
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           throw new Error(`orphan backend: failed to commit update for ${key} — ${msg}`);
         }
 
-        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.cwd);
+        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.target);
         if (writeResult.ok) return;
         lastStderr = writeResult.stderr;
         if (attempt < CAS_MAX_ATTEMPTS - 1) {
@@ -920,7 +927,7 @@ export class OrphanBranchBackend implements StateBackend {
 
   exists(relativePath: string): boolean {
     return this.breaker.execute(
-      () => gitExecMaybeMissing(['cat-file', '-t', `${this.branch}:${normalizeKey(relativePath)}`], this.cwd) !== null,
+      () => gitExecMaybeMissing(['cat-file', '-t', `${this.branch}:${normalizeKey(relativePath)}`], this.target) !== null,
       `orphan:exists(${relativePath})`,
     );
   }
@@ -929,7 +936,7 @@ export class OrphanBranchBackend implements StateBackend {
     return this.breaker.execute(() => {
       const key = normalizeKey(relativeDir);
       const target = key ? `${this.branch}:${key}` : `${this.branch}:`;
-      const result = gitExecMaybeMissing(['ls-tree', '--full-tree', '--name-only', target], this.cwd);
+      const result = gitExecMaybeMissing(['ls-tree', '--full-tree', '--name-only', target], this.target);
       if (!result) return [];
       return result.split('\n').filter(Boolean);
     }, `orphan:list(${relativeDir})`);
@@ -938,33 +945,33 @@ export class OrphanBranchBackend implements StateBackend {
   delete(relativePath: string): boolean {
     return this.breaker.execute(() => {
       const key = normalizeKey(relativePath);
-      if (gitExecMaybeMissing(['cat-file', '-t', `${this.branch}:${key}`], this.cwd) === null) return false;
+      if (gitExecMaybeMissing(['cat-file', '-t', `${this.branch}:${key}`], this.target) === null) return false;
       this.ensureBranch();
 
       let lastStderr = '';
       for (let attempt = 0; attempt < CAS_MAX_ATTEMPTS; attempt++) {
-        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd);
+        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target);
         if (!parentCommit) return false;
-        const treeResult = gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.cwd);
+        const treeResult = gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.target);
         if (!treeResult) return false;
 
         // Re-check existence at the freshly-read tree — a concurrent delete may
         // have already removed our key, in which case there's nothing to do.
-        if (gitExecMaybeMissing(['cat-file', '-t', `${parentCommit}:${key}`], this.cwd) === null) return false;
+        if (gitExecMaybeMissing(['cat-file', '-t', `${parentCommit}:${key}`], this.target) === null) return false;
 
         const newTree = this.removeFromTree(treeResult, key.split('/'));
         let newCommit: string;
         try {
           newCommit = gitExecWithRetry(
             ['commit-tree', newTree, '-p', parentCommit, '-m', `Delete ${key}`],
-            this.cwd,
+            this.target,
           );
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           throw new Error(`orphan backend: failed to commit delete for ${key} — ${msg}`);
         }
 
-        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.cwd);
+        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.target);
         if (writeResult.ok) return true;
         lastStderr = writeResult.stderr;
         if (attempt < CAS_MAX_ATTEMPTS - 1) {
@@ -982,28 +989,28 @@ export class OrphanBranchBackend implements StateBackend {
 
       let lastStderr = '';
       for (let attempt = 0; attempt < CAS_MAX_ATTEMPTS; attempt++) {
-        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd);
+        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target);
         const existing = parentCommit
-          ? gitExecMaybeMissing(['show', `${parentCommit}:${key}`], this.cwd, false) ?? ''
+          ? gitExecMaybeMissing(['show', `${parentCommit}:${key}`], this.target, false) ?? ''
           : '';
 
         let blobHash: string;
         try {
-          blobHash = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.cwd, existing + content);
+          blobHash = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.target, existing + content);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           throw new Error(`orphan backend: failed to hash appended content for ${key} — ${msg}`);
         }
 
         const treeResult = parentCommit
-          ? gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.cwd)
+          ? gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.target)
           : null;
         let currentTree: string;
         if (treeResult) {
           currentTree = treeResult;
         } else {
           try {
-            currentTree = gitExecWithInputAndRetry(['mktree'], this.cwd, '');
+            currentTree = gitExecWithInputAndRetry(['mktree'], this.target, '');
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             throw new Error(`orphan backend: failed to create empty tree — ${msg}`);
@@ -1016,14 +1023,14 @@ export class OrphanBranchBackend implements StateBackend {
           const parentArgs = parentCommit ? ['-p', parentCommit] : [];
           newCommit = gitExecWithRetry(
             ['commit-tree', newTree, ...parentArgs, '-m', `Append ${key}`],
-            this.cwd,
+            this.target,
           );
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           throw new Error(`orphan backend: failed to commit appended content for ${key} — ${msg}`);
         }
 
-        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.cwd);
+        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.target);
         if (writeResult.ok) return;
         lastStderr = writeResult.stderr;
         if (attempt < CAS_MAX_ATTEMPTS - 1) {
@@ -1042,14 +1049,14 @@ export class OrphanBranchBackend implements StateBackend {
       const key = conflictKey;
       // Verify repository is accessible AND that this backend is scoped to its
       // own repository root — never an enclosing repository.
-      assertRepositoryIdentity(this.cwd, `orphan:createIfAbsent(${key})`);
+      assertRepositoryIdentity(this.target, `orphan:createIfAbsent(${key})`);
 
       this.ensureBranch();
 
       // Hash the content blob once outside the CAS loop.
       let blobHash: string;
       try {
-        blobHash = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.cwd, content);
+        blobHash = gitExecWithInputAndRetry(['hash-object', '-w', '--stdin'], this.target, content);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new StateBackendUncertaintyError(
@@ -1063,21 +1070,21 @@ export class OrphanBranchBackend implements StateBackend {
 
       for (let attempt = 0; attempt < CAS_MAX_ATTEMPTS; attempt++) {
         // (1) Snapshot the current branch head.
-        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd);
+        const parentCommit = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target);
 
         // (2) Check key existence at this exact snapshot.
         const existsAtSnapshot = parentCommit
-          ? gitExecMaybeMissing(['cat-file', '-t', `${parentCommit}:${key}`], this.cwd) !== null
+          ? gitExecMaybeMissing(['cat-file', '-t', `${parentCommit}:${key}`], this.target) !== null
           : false;
         if (existsAtSnapshot) return true;
 
         // (3) Get the current tree.
         let currentTree: string;
         if (parentCommit) {
-          const treeResult = gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.cwd);
-          currentTree = treeResult ?? gitExecWithInputAndRetry(['mktree'], this.cwd, '');
+          const treeResult = gitExecMaybeMissing(['rev-parse', `${parentCommit}^{tree}`], this.target);
+          currentTree = treeResult ?? gitExecWithInputAndRetry(['mktree'], this.target, '');
         } else {
-          try { currentTree = gitExecWithInputAndRetry(['mktree'], this.cwd, ''); }
+          try { currentTree = gitExecWithInputAndRetry(['mktree'], this.target, ''); }
           catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
             throw new StateBackendUncertaintyError(`orphan:createIfAbsent(${key})`, `mktree failed: ${msg}`);
@@ -1089,20 +1096,20 @@ export class OrphanBranchBackend implements StateBackend {
         let newCommit: string;
         try {
           const parentArgs = parentCommit ? ['-p', parentCommit] : [];
-          newCommit = gitExecWithRetry(['commit-tree', newTree, ...parentArgs, '-m', `Create-if-absent ${key}`], this.cwd);
+          newCommit = gitExecWithRetry(['commit-tree', newTree, ...parentArgs, '-m', `Create-if-absent ${key}`], this.target);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           throw new StateBackendUncertaintyError(`orphan:createIfAbsent(${key})`, `commit-tree failed: ${msg}`);
         }
 
         // (5) CAS: update-ref expected=snapshot.
-        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.cwd);
+        const writeResult = tryUpdateRef(`refs/heads/${this.branch}`, newCommit, parentCommit, this.target);
         if (writeResult.ok) return false;
 
         // (6) CAS lost — re-check if key now exists.
         lastStderr = writeResult.stderr;
-        const newParent = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.cwd);
-        if (newParent && gitExecMaybeMissing(['cat-file', '-t', `${newParent}:${key}`], this.cwd) !== null) {
+        const newParent = gitExecMaybeMissing(['rev-parse', '--verify', `refs/heads/${this.branch}`], this.target);
+        if (newParent && gitExecMaybeMissing(['cat-file', '-t', `${newParent}:${key}`], this.target) !== null) {
           // A concurrent writer created the key.
           return true;
         }
@@ -1120,14 +1127,14 @@ export class OrphanBranchBackend implements StateBackend {
   private removeFromTree(baseTree: string, pathSegments: string[]): string {
     if (pathSegments.length === 0) throw new Error('orphan backend: empty path segments');
     if (pathSegments.length === 1) {
-      const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', baseTree], this.cwd) ?? '';
+      const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', baseTree], this.target) ?? '';
       const lines = listing.split('\n').filter(Boolean);
       const filtered = lines.filter((line) => {
         const match = line.match(/^(\d+)\s+(blob|tree)\s+([a-f0-9]+)\t(.+)$/);
         return !(match && match[4] === pathSegments[0]);
       });
       try {
-        return gitExecWithInputAndRetry(['mktree'], this.cwd, filtered.length > 0 ? filtered.join('\n') + '\n' : '');
+        return gitExecWithInputAndRetry(['mktree'], this.target, filtered.length > 0 ? filtered.join('\n') + '\n' : '');
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(`orphan backend: failed to remove entry ${pathSegments[0]} — ${msg}`);
@@ -1137,16 +1144,16 @@ export class OrphanBranchBackend implements StateBackend {
     const subTreeHash = this.getSubtreeHash(baseTree, dir!);
     if (!subTreeHash) return baseTree;
     const childTree = this.removeFromTree(subTreeHash, rest);
-    const childListing = gitExecMaybeMissing(['ls-tree', '--full-tree', childTree], this.cwd);
+    const childListing = gitExecMaybeMissing(['ls-tree', '--full-tree', childTree], this.target);
     if (!childListing || childListing.length === 0) {
-      const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', baseTree], this.cwd) ?? '';
+      const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', baseTree], this.target) ?? '';
       const lines = listing.split('\n').filter(Boolean);
       const filtered = lines.filter((line) => {
         const match = line.match(/^(\d+)\s+(blob|tree)\s+([a-f0-9]+)\t(.+)$/);
         return !(match && match[4] === dir);
       });
       try {
-        return gitExecWithInputAndRetry(['mktree'], this.cwd, filtered.length > 0 ? filtered.join('\n') + '\n' : '');
+        return gitExecWithInputAndRetry(['mktree'], this.target, filtered.length > 0 ? filtered.join('\n') + '\n' : '');
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(`orphan backend: failed to prune empty directory ${dir} — ${msg}`);
@@ -1166,14 +1173,14 @@ export class OrphanBranchBackend implements StateBackend {
     if (subTreeHash) {
       childTree = this.updateTree(subTreeHash, rest, blobHash);
     } else {
-      const emptyTree = gitExecWithInputAndRetry(['mktree'], this.cwd, '');
+      const emptyTree = gitExecWithInputAndRetry(['mktree'], this.target, '');
       childTree = this.updateTree(emptyTree, rest, blobHash);
     }
     return this.replaceEntry(baseTree, dir!, '040000', 'tree', childTree);
   }
 
   private getSubtreeHash(treeHash: string, name: string): string | null {
-    const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', treeHash], this.cwd);
+    const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', treeHash], this.target);
     if (!listing) return null;
     for (const line of listing.split('\n')) {
       const match = line.match(/^(\d+)\s+(blob|tree)\s+([a-f0-9]+)\t(.+)$/);
@@ -1183,7 +1190,7 @@ export class OrphanBranchBackend implements StateBackend {
   }
 
   private replaceEntry(treeHash: string, name: string, mode: string, type: string, hash: string): string {
-    const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', treeHash], this.cwd) ?? '';
+    const listing = gitExecMaybeMissing(['ls-tree', '--full-tree', treeHash], this.target) ?? '';
     const lines = listing.split('\n').filter(Boolean);
     const filtered = lines.filter((line) => {
       const match = line.match(/^(\d+)\s+(blob|tree)\s+([a-f0-9]+)\t(.+)$/);
@@ -1191,7 +1198,7 @@ export class OrphanBranchBackend implements StateBackend {
     });
     filtered.push(`${mode} ${type} ${hash}\t${name}`);
     try {
-      return gitExecWithInputAndRetry(['mktree'], this.cwd, filtered.join('\n') + '\n');
+      return gitExecWithInputAndRetry(['mktree'], this.target, filtered.join('\n') + '\n');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(`orphan backend: failed to create tree with entry ${name} — ${msg}`);
@@ -1401,11 +1408,13 @@ export class TwoLayerBackend implements StateBackend {
   readonly notes: GitNotesBackend;
   readonly orphan: OrphanBranchBackend;
   private readonly repoRoot: string;
+  private readonly target: RepoGitTarget;
 
-  constructor(repoRoot: string) {
+  constructor(repoRoot: string, linked = false) {
     this.repoRoot = repoRoot;
-    this.notes = new GitNotesBackend(repoRoot, { mirrorOf: 'squad-state' });
-    this.orphan = new OrphanBranchBackend(repoRoot);
+    this.target = { cwd: this.repoRoot, linked };
+    this.notes = new GitNotesBackend(repoRoot, { mirrorOf: 'squad-state', linked });
+    this.orphan = new OrphanBranchBackend(repoRoot, 'squad-state', linked);
   }
 
   /** Read from orphan (the permanent store) */
@@ -1491,7 +1500,7 @@ export class TwoLayerBackend implements StateBackend {
    */
   readNote(ref: string, commitSha: string): unknown | null {
     if (!this.isSafeRef(ref) || !this.isSafeCommitSha(commitSha)) return null;
-    const raw = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'show', commitSha], this.repoRoot, false);
+    const raw = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'show', commitSha], this.target, false);
     if (raw === null) return null;
     try {
       return JSON.parse(raw);
@@ -1522,7 +1531,7 @@ export class TwoLayerBackend implements StateBackend {
       throw new Error(`[two-layer] promoteNotes: unsafe ref '${ref}'`);
     }
 
-    const listing = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'list'], this.repoRoot);
+    const listing = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'list'], this.target);
     if (!listing) return result;
 
     // git notes list output: "<noteSha> <commitSha>" per line.
@@ -1536,7 +1545,7 @@ export class TwoLayerBackend implements StateBackend {
     if (noteCommitPairs.length === 0) return result;
 
     // Reachability filter: only commits reachable from HEAD.
-    const reachableRaw = gitExecMaybeMissing(['rev-list', 'HEAD'], this.repoRoot);
+    const reachableRaw = gitExecMaybeMissing(['rev-list', 'HEAD'], this.target);
     if (!reachableRaw) return result;
     const reachable = new Set(reachableRaw.split('\n').map((s) => s.trim()).filter(Boolean));
 
@@ -1545,7 +1554,7 @@ export class TwoLayerBackend implements StateBackend {
     for (const { commitSha } of noteCommitPairs) {
       if (!reachable.has(commitSha)) continue;
 
-      const raw = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'show', commitSha], this.repoRoot, false);
+      const raw = gitExecMaybeMissing(['notes', `--ref=${ref}`, 'show', commitSha], this.target, false);
       if (raw === null) continue;
 
       let payload: unknown;
@@ -1572,7 +1581,7 @@ export class TwoLayerBackend implements StateBackend {
         const key = `promoted/${refKeySegment}/${commitSha}.json`;
         this.orphan.write(key, body);
         try {
-          gitExecOrThrow(['notes', `--ref=${ref}`, 'remove', commitSha], this.repoRoot);
+          gitExecOrThrow(['notes', `--ref=${ref}`, 'remove', commitSha], this.target);
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           console.warn(`[two-layer] promoteNotes: removed-source failed for ${commitSha} on ${ref}: ${msg}`);
@@ -1636,11 +1645,12 @@ export function configuredStateBackend(
   };
 }
 
-export function resolveStateBackend(squadDir: string, repoRoot: string, cliOverride?: StateBackendType): StateBackend {
+export function resolveStateBackend(squadDir: string, repoRoot: string, cliOverride?: StateBackendType, linked = false): StateBackend {
   const { type: chosen, explicit: explicitBackend } = configuredStateBackend(squadDir, cliOverride);
   try {
-    return createBackend(chosen, squadDir, repoRoot);
+    return createBackend(chosen, squadDir, repoRoot, linked);
   } catch (err) {
+    if (linked) throw err;
     const msg = err instanceof Error ? err.message : String(err);
     // Always fall back to local with a warning — a broken backend should not
     // prevent Squad from starting. Operators can fix config without losing work.
@@ -1718,25 +1728,21 @@ function normalizeBackendType(type: string): StateBackendType {
   return type as StateBackendType;
 }
 
-function createBackend(type: StateBackendType, squadDir: string, repoRoot: string): StateBackend {
+function createBackend(type: StateBackendType, squadDir: string, repoRoot: string, linked: boolean): StateBackend {
   switch (type) {
     case 'local':     return new WorktreeBackend(squadDir);
     case 'orphan':
-      requireGitRepository(repoRoot);
-      return new OrphanBranchBackend(repoRoot);
+      gitExecOrThrow(['rev-parse', '--git-dir'], { cwd: repoRoot, linked });
+      return new OrphanBranchBackend(repoRoot, 'squad-state', linked);
     case 'two-layer':
-      requireGitRepository(repoRoot);
-      return new TwoLayerBackend(repoRoot);
+      gitExecOrThrow(['rev-parse', '--git-dir'], { cwd: repoRoot, linked });
+      return new TwoLayerBackend(repoRoot, linked);
     case 'external-stub': {
       console.warn(`⚠️  State backend 'external-stub' is a stub (PR #797). Using 'local' backend.`);
       return new WorktreeBackend(squadDir);
     }
     default: throw new Error(`Unknown state backend type: ${type}`);
   }
-}
-
-function requireGitRepository(repoRoot: string): void {
-  gitExecOrThrow(['rev-parse', '--git-dir'], repoRoot);
 }
 
 /** @internal Reset the one-shot git-notes migration warn flag. Only for use in tests. */
