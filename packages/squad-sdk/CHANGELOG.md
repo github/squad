@@ -2,6 +2,35 @@
 
 <!-- cspell:words ambiently -->
 
+## 2.1.0
+
+### Minor Changes
+
+- Add optional `knownAgents` roster support to compiled routers and `compileRoutingRules`, so explicit mentions route to configured agents without a work-type rule.
+- Writers for `.squad/config.json`, `squad-registry.json`, `upstream.json` and `plugins/marketplaces.json` throw `JsonFileParseError` instead of replacing an unparseable file (#2637). Export `readJsonFileForUpdate`; readers ignore a leading BOM.
+
+### Patch Changes
+
+- `GitNotesBackend` throws the exported `StateBackendCorruptionError` instead of treating an unreadable notes blob as empty, and orphan and notes backends list trees from the repository root (#1211).
+- Stop passing `--project` to `az boards work-item show`/`update` and `az repos pr update` in the Azure DevOps adapters.
+- Fix "Symlink traversal blocked" errors in the file storage provider for Windows 8.3 short paths.
+- Avoid repeating the role in Claude member subagent descriptions (#2528).
+- Export `FRAMEWORK_WORKFLOWS`.
+- Allow multiple members to share a role when casting, while retiring recasts keep stable-ID protection (#2524).
+- `TEAM_ROOT` in the coordinator prompt always means the directory that contains `.squad/`, the `teamRoot` rule matches the SDK, and worktrees fall back to the main checkout before the Mode-Switch Check.
+- Headings inside fenced code blocks in `decisions.md` are no longer parsed or archived as decisions.
+- Resolve externalized state directories (`stateLocation: "external"`) in the `squad_state` bridge, `squad memory` and the MCP backend.
+- Name Fact Checker with Scribe, Ralph and Rai as always-included built-ins in init prompts and the init-mode skill.
+- Linked projects on the `orphan` or `two-layer` backend use the team repository for `squad_state`, adopt its published state and notes, and sync, promote, diagnose and report health against it. The resolved context adds `stateRepoRoot`.
+- Make the shipped `git-workflow` skill project-neutral (#2628).
+- Pin `actions/checkout` and `actions/setup-node` to full commit SHAs in the `squad-insider-release.yml` template.
+- Give Scribe one bounded definition (merge accepted durable decisions only) across every prompt surface, use the `Decision Merger` roster role, and rename an exact retired `Session Logger` role cell on upgrade.
+- Stop shipping the unused `casting/Futurama.json` pool (#1972).
+- Sync shipped `routing.md` templates with accountable-ownership rules and a repository review fallback.
+- `squad upgrade` installs only framework workflows and refreshes other shipped workflows only when present (#2527).
+- Fix Windows launcher resolution for workspace-local Squad and npx shims.
+- Harden generated configuration, remote detection, input parsing and self-upgrade commands, and avoid probing retired profile squads while resolving legacy team roots (#2543).
+
 ## 2.0.0
 
 ### Major Changes

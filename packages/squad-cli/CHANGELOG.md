@@ -1,5 +1,30 @@
 # @bradygaster/squad-cli
 
+## 2.1.0
+
+### Patch Changes
+
+- Versioned in lockstep with `@bradygaster/squad-sdk` 2.1.0; requires `@bradygaster/squad-sdk >=2.1.0`. See the root changelog for details.
+- Refuse to overwrite an unparseable `.squad/config.json`, `squad-registry.json`, `upstream.json` or `plugins/marketplaces.json`; affected commands exit non-zero and leave the file unchanged (#2637). `squad init --mode remote` keeps the other settings in an existing config.
+- `squad build --watch` rebuilds no longer block the event loop, write generated files atomically, and stop cleanly on abort or signal (#2537).
+- Prevent two simultaneous `squad dashboard` starts from both starting servers, and bound the wait for unreadable startup locks.
+- Fix `squad doctor` reporting the squad_state bridge as unreachable on Windows for `npx` and other `.cmd` commands.
+- Detect existing squad-state entries during backend migration from a repository subdirectory and refuse conflicting records.
+- Allow multiple members to share a role when casting, while retiring recasts keep stable-ID protection (#2524).
+- `TEAM_ROOT` in the coordinator prompt always means the directory that contains `.squad/`, the `teamRoot` rule matches the SDK, and worktrees fall back to the main checkout before the Mode-Switch Check.
+- Headings inside fenced code blocks in `decisions.md` are no longer parsed or archived as decisions.
+- Resolve externalized state directories (`stateLocation: "external"`) in the `squad_state` bridge, `squad memory` and the MCP backend.
+- Name Fact Checker with Scribe, Ralph and Rai as always-included built-ins in init prompts and the init-mode skill.
+- Linked projects on the `orphan` or `two-layer` backend use the team repository for `squad_state`, adopt its published state and notes, and sync, promote, diagnose and report health against it. The resolved context adds `stateRepoRoot`.
+- Make the shipped `git-workflow` skill project-neutral (#2628).
+- Pin `actions/checkout` and `actions/setup-node` to full commit SHAs in the `squad-insider-release.yml` template.
+- Give Scribe one bounded definition (merge accepted durable decisions only) across every prompt surface, use the `Decision Merger` roster role, and rename an exact retired `Session Logger` role cell on upgrade.
+- Stop shipping the unused `casting/Futurama.json` pool (#1972).
+- Sync shipped `routing.md` templates with accountable-ownership rules and a repository review fallback.
+- `squad upgrade` installs only framework workflows and refreshes other shipped workflows only when present (#2527).
+- Fix Windows launcher resolution for workspace-local Squad and npx shims.
+- Harden generated configuration, remote detection, input parsing and self-upgrade commands, and avoid probing retired profile squads while resolving legacy team roots (#2543).
+
 ## 2.0.0
 
 ### Major Changes
