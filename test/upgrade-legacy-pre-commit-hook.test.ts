@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { commitCastingRegistryPair } from '../packages/squad-sdk/src/casting/durable-registry.js';
 
@@ -172,7 +172,8 @@ describe('squad upgrade refreshes a legacy two-layer pre-commit hook (#2172)', (
     mkdirSync(join(repo, '.git', 'hooks'), { recursive: true });
     writeFileSync(hook, legacyHook, { mode: 0o755 });
 
-    // The legacy guard refuses the casting pair, as reported.
+    // The legacy guard refuses the casting pair, as reported. Only the pair: its `routing/` pattern
+    // is a folder, and never matched the staged `.squad/routing.md`.
     stageCastingPair();
     expect(() => git('commit', '-qm', 'casting pair under the legacy hook')).toThrow(/refusing to commit two-layer state/);
     git('reset', '-q');
@@ -195,10 +196,15 @@ describe('squad upgrade refreshes a legacy two-layer pre-commit hook (#2172)', (
       '.squad/routing.md',
     ]));
 
-    // Governed mutable state is still refused.
-    writeFileSync(join(repo, '.squad', 'decisions.md'), '# Decisions\n\nnew entry\n');
-    git('add', '-f', '.squad/decisions.md');
-    expect(() => git('commit', '-qm', 'decisions in the working tree')).toThrow(/refusing to commit two-layer state/);
+    // Governed mutable state is still refused, each kind on its own.
+    for (const file of ['decisions.md', 'agents/ripley/history.md', 'memory/notes.md', 'identity/now.md']) {
+      mkdirSync(dirname(join(repo, '.squad', file)), { recursive: true });
+      writeFileSync(join(repo, '.squad', file), 'new entry\n');
+      git('add', '-f', `.squad/${file}`);
+      expect(git('diff', '--cached', '--name-only')).toBe(`.squad/${file}`);
+      expect(() => git('commit', '-qm', `${file} in the working tree`), file).toThrow(/refusing to commit two-layer state/);
+      git('reset', '-q');
+    }
 
     // The developer's shared hooks were never touched.
     expect(readdirSync(sharedHooks)).toEqual([]);
