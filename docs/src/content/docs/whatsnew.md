@@ -1,10 +1,21 @@
 # What's New
 
-Full release history for Squad — from beta through Squad 2.0. Jump to the version you're looking for, or read top-down to see how the project evolved.
+Full release history for Squad — from beta through Squad 2.1. Jump to the version you're looking for, or read top-down to see how the project evolved.
 
 ---
 
-## v2.0.0 — Current Stable Release
+## v2.1.0 — Current Stable Release
+
+Squad 2.1 is a maintenance and hardening release for Squad 2.0. The coordinator
+routes explicit mentions to configured agents, and commands refuse to overwrite
+an unparseable `.squad/config.json` or other Squad JSON file. Linked teams work
+again on the `orphan` and `two-layer` state backends, and corrupted git notes are
+reported instead of silently dropping state. Scribe now has one bounded
+definition: it merges accepted decisions only. `squad upgrade` installs only
+framework workflows. See the [changelog](https://github.com/github/squad/blob/main/CHANGELOG.md)
+for the full list.
+
+## v2.0.0 — Squad 2.0 Stable Release
 
 Squad 2.0 brings the same team to seven AI hosts, with stable npm packages on
 `latest`. It includes all four previews, safe idempotent upgrades, transactional
