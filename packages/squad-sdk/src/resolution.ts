@@ -21,6 +21,9 @@ import { FSStorageProvider } from './storage/fs-storage-provider.js';
 import { configuredStateBackend, resolveStateBackend, StateBackendStorageAdapter, type StateBackend, type StateBackendType } from './state-backend.js';
 import type { StorageProvider } from './storage/storage-provider.js';
 import { stripUtf8Bom } from './config/json-file.js';
+import { hasOwnGitEntry, markLinkedTeamRepo, repoGitEnv, withoutRepoLocation } from './git-env.js';
+
+export { repoGitEnv } from './git-env.js';
 
 const storage = new FSStorageProvider();
 
@@ -1074,6 +1077,7 @@ export function resolveSquadState(
     const { type } = configuredStateBackend(paths.projectDir, cliOverride);
     if (type === 'orphan' || type === 'two-layer') {
       stateRepoRoot = linkedTeamRepoRoot(paths, type);
+      markLinkedTeamRepo(stateRepoRoot);
       if (options.adoptPublishedState !== false) adoptPublishedState(stateRepoRoot, paths, type);
     }
   }
@@ -1220,7 +1224,7 @@ function adoptPublishedState(repo: string, paths: ResolvedSquadPaths, type: Stat
     if (fetched?.notesFetched) adoptFetchedNotes(repo, holdingRef);
   } finally {
     try {
-      execFileSync('git', ['update-ref', '-d', holdingRef], { cwd: repo, stdio: ['pipe', 'pipe', 'pipe'] });
+      execFileSync('git', ['update-ref', '-d', holdingRef], { cwd: repo, env: repoGitEnv(repo), stdio: ['pipe', 'pipe', 'pipe'] });
     } catch {
       // Best-effort cleanup of the holding ref; nothing reads it again.
     }
@@ -1234,7 +1238,7 @@ const warnedAgentNotes = new Set<string>();
 function hasAgentNotes(repo: string): boolean {
   try {
     return execFileSync('git', ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/notes/squad/'], {
-      cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim() !== '';
   } catch {
     return false;
@@ -1264,7 +1268,7 @@ function adoptTrackingBranch(repo: string, remotes: string[], paths: ResolvedSqu
   }
   try {
     // Create only: an empty old value makes update-ref fail if the branch appeared meanwhile.
-    execFileSync('git', ['update-ref', STATE_BRANCH_REF, shas[0]!, ''], { cwd: repo, stdio: ['pipe', 'pipe', 'pipe'] });
+    execFileSync('git', ['update-ref', STATE_BRANCH_REF, shas[0]!, ''], { cwd: repo, env: repoGitEnv(repo), stdio: ['pipe', 'pipe', 'pipe'] });
   } catch (err) {
     if (gitRefSha(repo, STATE_BRANCH_REF) !== null) return; // created concurrently
     throw new Error(`Could not create the local squad-state branch in the team repo ${repo} from ` +
@@ -1275,7 +1279,7 @@ function adoptTrackingBranch(repo: string, remotes: string[], paths: ResolvedSqu
 /** The repository's remote names. */
 function gitRemotes(repo: string): string[] {
   try {
-    return execFileSync('git', ['remote'], { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] })
+    return execFileSync('git', ['remote'], { cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] })
       .split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
   } catch {
     return [];
@@ -1292,8 +1296,8 @@ export function stateSyncRemote(repo: string): string | null {
   const remotes = gitRemotes(repo);
   if (remotes.length === 0) return null;
   try {
-    const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
-    const upstream = execFileSync('git', ['config', `branch.${branch}.remote`], { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+    const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+    const upstream = execFileSync('git', ['config', `branch.${branch}.remote`], { cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
     if (remotes.includes(upstream)) return upstream;
   } catch {
     // Detached HEAD or no upstream.
@@ -1311,7 +1315,7 @@ const PUBLISHED_STATE_FETCH_TIMEOUT_MS = 60_000;
 /** One git config value as git run in `repo` sees it, or undefined. */
 function gitConfigValue(repo: string, key: string): string | undefined {
   try {
-    return execFileSync('git', ['config', '--get', key], { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim() || undefined;
+    return execFileSync('git', ['config', '--get', key], { cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim() || undefined;
   } catch {
     return undefined;
   }
@@ -1327,7 +1331,7 @@ function gitConfigValue(repo: string, key: string): string | undefined {
  * @internal exported for tests
  */
 export function nonInteractiveGitEnv(repo: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = { ...env, ...NON_INTERACTIVE_GIT };
+  const result: NodeJS.ProcessEnv = { ...repoGitEnv(repo, env), ...NON_INTERACTIVE_GIT };
   const command = env['GIT_SSH_COMMAND'] || gitConfigValue(repo, 'core.sshCommand')
     // GIT_SSH is a program, not a shell command, so it needs quoting to become one.
     || (env['GIT_SSH'] ? `'${env['GIT_SSH'].replace(/'/g, "'\\''")}'` : 'ssh');
@@ -1400,7 +1404,7 @@ function adoptFetchedNotes(repo: string, holdingRef: string): void {
     const fetched = gitRefSha(repo, holdingRef);
     if (fetched === null) throw new Error('the fetched notes are missing');
     // Create only: if local notes appeared meanwhile, they stay, and a later push reports any divergence.
-    execFileSync('git', ['update-ref', STATE_NOTES_REF, fetched, ''], { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] });
+    execFileSync('git', ['update-ref', STATE_NOTES_REF, fetched, ''], { cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] });
   } catch (err) {
     if (gitRefSha(repo, STATE_NOTES_REF) !== null) return;
     // No local notes either: a locked ref or a file system error. The next write would start a
@@ -1413,19 +1417,7 @@ function adoptFetchedNotes(repo: string, holdingRef: string): void {
 /** True when `repo` is a shallow clone. */
 function isShallowRepository(repo: string): boolean {
   try {
-    return execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim() === 'true';
-  } catch {
-    return false;
-  }
-}
-
-/** A `.git` directory, or a gitfile (`gitdir: …`, as in a worktree), directly in `dir`. */
-function hasOwnGitEntry(dir: string): boolean {
-  const entry = path.join(dir, '.git');
-  try {
-    const stat = fs.statSync(entry);
-    if (stat.isDirectory()) return true;
-    return stat.isFile() && fs.readFileSync(entry, 'utf-8').startsWith('gitdir:');
+    return execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim() === 'true';
   } catch {
     return false;
   }
@@ -1435,7 +1427,7 @@ function hasOwnGitEntry(dir: string): boolean {
 function gitRefSha(repo: string, ref: string): string | null {
   try {
     return execFileSync('git', ['rev-parse', '--verify', '--quiet', ref], {
-      cwd: repo, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: repo, env: repoGitEnv(repo), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim() || null;
   } catch {
     return null;
@@ -1448,12 +1440,15 @@ function isSquadDirName(name: string): boolean {
   return n === '.squad' || n === '.ai-team';
 }
 
-/** `git rev-parse --show-toplevel` from `dir`, or null when it is not in a repository. */
+/**
+ * `git rev-parse --show-toplevel` from `dir`, or null when it is not in a repository. Never obeys an
+ * inherited GIT_DIR: with one set, git reports `dir` itself as the top level, whatever it is.
+ */
 function gitTopLevel(dir: string): string | null {
   if (!storage.existsSync(dir) || !storage.isDirectorySync(dir)) return null;
   try {
     return execFileSync('git', ['rev-parse', '--show-toplevel'], {
-      cwd: dir, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: dir, env: withoutRepoLocation(), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim() || null;
   } catch {
     return null;

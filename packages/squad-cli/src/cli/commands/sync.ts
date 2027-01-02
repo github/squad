@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { resolveSquadState } from '@bradygaster/squad-sdk';
-import { projectRepoRoot, resolveSquadPaths, stateSyncRemote } from '@bradygaster/squad-sdk/resolution';
+import { projectRepoRoot, repoGitEnv, resolveSquadPaths, stateSyncRemote } from '@bradygaster/squad-sdk/resolution';
 
 const SQUAD_SYNC_ENV = 'SQUAD_SYNC_ACTIVE';
 const STATE_BRANCH_PREFIX = 'squad-state';
@@ -76,13 +76,13 @@ function getRepoRoot(cwd: string): string {
 function discoverStateBranches(cwd: string): string[] {
   try {
     const output = execFileSync('git', ['for-each-ref', '--format=%(refname:short)', `refs/heads/${STATE_BRANCH_PREFIX}`], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim();
     const exact = output ? output.split('\n').filter(Boolean) : [];
 
     // Also find squad-state/* (subsquad branches)
     const subOutput = execFileSync('git', ['for-each-ref', '--format=%(refname:short)', `refs/heads/${STATE_BRANCH_PREFIX}/`], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim();
     const subs = subOutput ? subOutput.split('\n').filter(Boolean) : [];
 
@@ -98,10 +98,10 @@ function discoverStateBranches(cwd: string): string[] {
 function resolveRemote(cwd: string): string {
   try {
     const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim();
     const remote = execFileSync('git', ['config', `branch.${branch}.remote`], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     }).trim();
     return remote || 'origin';
   } catch {
@@ -110,7 +110,7 @@ function resolveRemote(cwd: string): string {
 }
 
 function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+  return execFileSync('git', args, { cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 }
 
 /** The last line git printed about a failure. */
@@ -223,7 +223,7 @@ function pushStateBranches(cwd: string, remote: string, branches: string[], quie
 
   try {
     execFileSync('git', ['push', '--no-verify', remote, ...refspecs], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     });
     if (!quiet) console.log(`  ✓ pushed: ${branches.join(', ')}`);
   } catch (err: unknown) {
@@ -252,7 +252,7 @@ function syncPush(cwd: string, remote: string, backend: string | null, quiet: bo
   if (backend === 'two-layer') {
     try {
       execFileSync('git', ['push', '--no-verify', remote, 'refs/notes/squad*:refs/notes/squad*'], {
-        cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+        cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
       });
       if (!quiet) console.log('  ✓ notes pushed');
     } catch (err: unknown) {

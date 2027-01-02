@@ -20,7 +20,7 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { TwoLayerBackend, type PromoteNotesResult } from '@bradygaster/squad-sdk';
-import { resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
+import { repoGitEnv, resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
 import { BOLD, RESET, DIM, GREEN, YELLOW, RED } from '../core/output.js';
 import { resolveStateTarget } from '../core/state-target.js';
 import { fatal, fatalNoSquad } from '../core/errors.js';
@@ -71,7 +71,7 @@ function listSquadNotesRefs(repoRoot: string): string[] {
     const out = execFileSync(
       'git',
       ['for-each-ref', '--format=%(refname)', 'refs/notes/squad/'],
-      { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env: repoGitEnv(repoRoot), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
     return out
       .split('\n')
@@ -95,7 +95,7 @@ function dryRunRef(repoRoot: string, ref: string): PromoteNotesResult {
     listing = execFileSync(
       'git',
       ['notes', `--ref=${ref}`, 'list'],
-      { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env: repoGitEnv(repoRoot), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
   } catch {
     return result;
@@ -104,7 +104,7 @@ function dryRunRef(repoRoot: string, ref: string): PromoteNotesResult {
   let reachable: Set<string>;
   try {
     const raw = execFileSync('git', ['rev-list', 'HEAD'], {
-      cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: repoRoot, env: repoGitEnv(repoRoot), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     });
     reachable = new Set(raw.split('\n').map((s) => s.trim()).filter(Boolean));
   } catch {
@@ -122,7 +122,7 @@ function dryRunRef(repoRoot: string, ref: string): PromoteNotesResult {
     try {
       raw = execFileSync(
         'git', ['notes', `--ref=${ref}`, 'show', commitSha],
-        { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+        { cwd: repoRoot, env: repoGitEnv(repoRoot), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
       );
     } catch { continue; }
 

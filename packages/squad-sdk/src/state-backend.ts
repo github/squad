@@ -27,6 +27,7 @@ import type { StorageProvider, StorageStats } from './storage/storage-provider.j
 import { StateKeyConflictError, StateBackendUncertaintyError } from './storage/storage-error.js';
 import type { BackendStateStore } from './backend/types.js';
 import { stripUtf8Bom } from './config/json-file.js';
+import { repoGitEnv } from './git-env.js';
 
 const storage = new FSStorageProvider();
 
@@ -66,7 +67,7 @@ function gitExecWithRetry(args: string[], cwd: string, trimOutput = true): strin
   let lastError: unknown;
   for (let attempt = 0; attempt <= RETRY_MAX; attempt++) {
     try {
-      const raw = execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER });
+      const raw = execFileSync('git', args, { cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER });
       return trimOutput ? raw.trim() : raw;
     } catch (err: unknown) {
       lastError = err;
@@ -90,7 +91,7 @@ function gitExecWithInputAndRetry(args: string[], cwd: string, input: string): s
   let lastError: unknown;
   for (let attempt = 0; attempt <= RETRY_MAX; attempt++) {
     try {
-      return execFileSync('git', args, { cwd, input, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER }).trim();
+      return execFileSync('git', args, { cwd, env: repoGitEnv(cwd), input, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER }).trim();
     } catch (err: unknown) {
       lastError = err;
       const stderr = (err as { stderr?: string }).stderr ?? '';
@@ -397,7 +398,7 @@ function tryUpdateRef(ref: string, newSha: string, expectedOldSha: string | null
   const expected = expectedOldSha ?? GIT_NULL_OID;
   try {
     execFileSync('git', ['update-ref', ref, newSha, expected], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER,
+      cwd, env: repoGitEnv(cwd), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: GIT_MAX_BUFFER,
     });
     return { ok: true, stderr: '' };
   } catch (err: unknown) {
