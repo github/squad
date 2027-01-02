@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   FSStorageProvider,
   findHeadingLineIndices,
+  findUnclosedFenceLine,
   isCommittableDestination,
 } from '@bradygaster/squad-sdk';
 
@@ -26,6 +27,8 @@ export interface NapResult {
   before: NapMetrics;
   after: NapMetrics;
   actions: NapAction[];
+  /** Problems in the files that nap can't fix and that affect what it archives. */
+  warnings?: string[];
 }
 
 export interface NapMetrics {
@@ -540,6 +543,20 @@ function archiveDecisions(squadDir: string, dryRun: boolean): NapAction | null {
   };
 }
 
+/**
+ * A code fence that is never closed hides every later entry: archiving then treats them as part of
+ * the entry that holds the fence.
+ */
+function unclosedFenceWarnings(squadDir: string): string[] {
+  return ['decisions.md', 'decisions-archive.md'].flatMap((name) => {
+    const file = path.join(squadDir, name);
+    const line = storage.existsSync(file) ? findUnclosedFenceLine(storage.readSync(file) ?? '') : null;
+    return line === null ? [] : [
+      `${name}: the code fence opened on line ${line} is never closed, so nap does not see the entries after it. Close the fence.`,
+    ];
+  });
+}
+
 /** Fence-aware count of `###` decision records. */
 function countEntryHeadings(markdown: string): number {
   return markdown.trim() ? findHeadingLineIndices(markdown, 3).length : 0;
@@ -617,7 +634,8 @@ export async function runNap(options: NapOptions): Promise<NapResult> {
   // Collect after metrics
   const after = dryRun ? estimateAfterMetrics(before, actions) : collectMetrics(squadDir);
 
-  return { before, after, actions };
+  // Read after archiving, so the line numbers are those of the files as they are now.
+  return { before, after, actions, warnings: unclosedFenceWarnings(squadDir) };
 }
 
 /**
@@ -667,7 +685,8 @@ export function runNapSync(options: NapOptions): NapResult {
 
   const after = dryRun ? estimateAfterMetrics(before, actions) : collectMetrics(squadDir);
 
-  return { before, after, actions };
+  // Read after archiving, so the line numbers are those of the files as they are now.
+  return { before, after, actions, warnings: unclosedFenceWarnings(squadDir) };
 }
 
 // ─── Report formatting ──────────────────────────────────────────────────
@@ -681,15 +700,17 @@ export function formatNapReport(result: NapResult, noColor?: boolean): string {
   const R = nc ? '' : '\x1b[0m';
   const sep = '-'.repeat(40);
 
-  const { before, after, actions } = result;
+  const { before, after, actions, warnings = [] } = result;
   const saved = before.totalBytes - after.totalBytes;
   const tokensSaved = humanTokens(Math.max(0, saved));
 
   const lines: string[] = [];
+  const warningLines = warnings.map((w) => `${nc ? '[WARN]' : `${Y}⚠️${R}`} ${w}`);
 
   if (actions.length === 0) {
     lines.push(`${nc ? '' : '😴 '}${B}Nap complete${R} - nothing to clean up.`);
     lines.push(`${D}Total: ${humanBytes(before.totalBytes)} (${humanTokens(before.totalBytes)} tokens est.)${R}`);
+    lines.push(...warningLines);
     return lines.join('\n');
   }
 
@@ -726,6 +747,8 @@ export function formatNapReport(result: NapResult, noColor?: boolean): string {
     const tag = actionTag(a.type, nc);
     lines.push(`  ${tag} ${a.description}`);
   }
+
+  if (warningLines.length > 0) lines.push('', ...warningLines);
 
   lines.push('');
   lines.push(`${D}Token estimate: 1 KB ~ ${TOKENS_PER_KB} tokens${R}`);

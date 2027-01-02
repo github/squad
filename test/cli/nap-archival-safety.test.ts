@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 
-import { runNap } from '../../packages/squad-cli/src/cli/core/nap.js';
+import { formatNapReport, runNap, runNapSync } from '../../packages/squad-cli/src/cli/core/nap.js';
 
 const tmpDirs: string[] = [];
 
@@ -394,5 +394,44 @@ describe('Nap history compression — #1783: destination must be committable', (
 
     expect(countSections(readFileSync(join(repoRoot, HISTORY), 'utf8'))).toBe(5);
     expect(countSections(readFileSync(join(repoRoot, HISTORY_ARCHIVE), 'utf8'))).toBe(7);
+  });
+});
+
+describe('nap warns about a code fence that is never closed (#2678 review)', () => {
+  const small = (body: string) => {
+    const squadDir = join(mkdtempSync(join(tmpdir(), 'squad-nap-fence-')), '.squad');
+    tmpDirs.push(join(squadDir, '..'));
+    mkdirSync(squadDir);
+    writeFileSync(join(squadDir, 'decisions.md'), body, 'utf8');
+    return squadDir;
+  };
+  const OPEN = '# Decisions\n\n### 2026-12-01: One\n\n```ts\ncode\n\n### 2026-12-02: Two\n';
+
+  it.each([['runNap', runNap], ['runNapSync', async (o: { squadDir: string }) => runNapSync(o)]])('%s names the file and line, also with nothing to clean up', async (_name, run) => {
+    const result = await run({ squadDir: small(OPEN) });
+    expect(result.actions).toEqual([]);
+    expect(result.warnings).toEqual([expect.stringMatching(/^decisions\.md: the code fence opened on line 5 is never closed/)]);
+    const report = formatNapReport(result, true);
+    expect(report).toContain('nothing to clean up');
+    expect(report).toContain('[WARN] decisions.md: the code fence opened on line 5');
+  });
+
+  it('says nothing when every fence is closed', async () => {
+    const result = await runNap({ squadDir: small(OPEN.replace('code\n', 'code\n```\n')) });
+    expect(result.warnings).toEqual([]);
+    expect(formatNapReport(result, true)).not.toContain('[WARN]');
+  });
+
+  it('gives the line in the file that holds the fence after archiving', async () => {
+    const { repoRoot, squadDir } = createRepo({ excludeSquad: false, archiveExists: false });
+    // The last, oldest entry opens a fence and never closes it; archiving moves it.
+    appendFileSync(join(squadDir, 'decisions.md'), '\n```ts\ncode\n');
+    const result = await runNap({ squadDir });
+    expect(result.actions.map((a) => a.type)).toContain('archive');
+    expect(result.warnings).toHaveLength(1);
+    const [, file, line] = /^(\S+): the code fence opened on line (\d+)/.exec(result.warnings![0]!)!;
+    expect(file).toBe('decisions-archive.md');
+    expect(readFileSync(join(repoRoot, '.squad', file!), 'utf8').split(/\r?\n/)[Number(line) - 1]).toBe('```ts');
+    expect(formatNapReport(result, true)).toContain('[WARN] decisions-archive.md');
   });
 });

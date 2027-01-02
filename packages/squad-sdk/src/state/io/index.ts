@@ -34,6 +34,7 @@ export {
   demoteHeadings,
   extractHeadings,
   findHeadingLineIndices,
+  findUnclosedFenceLine,
   formatArchivalReport,
   isCommittableDestination,
   isTrackedInGit,
