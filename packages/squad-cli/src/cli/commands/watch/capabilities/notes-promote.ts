@@ -14,6 +14,7 @@
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { FSStorageProvider, TwoLayerBackend } from '@bradygaster/squad-sdk';
+import { repoGitEnv } from '@bradygaster/squad-sdk/resolution';
 import { resolveStateTarget } from '../../../core/state-target.js';
 import type { WatchCapability, WatchContext, PreflightResult, CapabilityResult } from '../types.js';
 
@@ -37,12 +38,12 @@ function parseConfig(raw: Record<string, unknown>): NotesPromoteConfig {
 }
 
 /** List `refs/notes/squad/*` short names present in the repo. */
-function listSquadNotesRefs(repoRoot: string): string[] {
+function listSquadNotesRefs(repoRoot: string, linked: boolean): string[] {
   try {
     const out = execFileSync(
       'git',
       ['for-each-ref', '--format=%(refname)', 'refs/notes/squad/'],
-      { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env: repoGitEnv({ cwd: repoRoot, linked }), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
     return out
       .split('\n')
@@ -98,7 +99,7 @@ export class NotesPromoteCapability implements WatchCapability {
       if (!(target.backend instanceof TwoLayerBackend)) {
         return { success: true, summary: `notes-promote: skipped (backend=${target.backend.name})` };
       }
-      refs = listSquadNotesRefs(target.repoRoot);
+      refs = listSquadNotesRefs(target.repoRoot, target.linked);
       if (refs.length === 0) {
         return { success: true, summary: 'notes-promote: no squad notes refs' };
       }

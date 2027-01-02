@@ -19,7 +19,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { resolveSquadState } from '@bradygaster/squad-sdk';
-import { projectRepoRoot, resolveSquadPaths, stateSyncRemote } from '@bradygaster/squad-sdk/resolution';
+import { projectRepoRoot, repoGitEnv, resolveSquadPaths, stateSyncRemote, type RepoGitTarget } from '@bradygaster/squad-sdk/resolution';
 
 const SQUAD_SYNC_ENV = 'SQUAD_SYNC_ACTIVE';
 const STATE_BRANCH_PREFIX = 'squad-state';
@@ -73,17 +73,13 @@ function getRepoRoot(cwd: string): string {
  * Discover all local squad-state branches (supports subsquads).
  * Uses strict prefix matching: squad-state or squad-state/<name>
  */
-function discoverStateBranches(cwd: string): string[] {
+function discoverStateBranches(target: RepoGitTarget): string[] {
   try {
-    const output = execFileSync('git', ['for-each-ref', '--format=%(refname:short)', `refs/heads/${STATE_BRANCH_PREFIX}`], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
+    const output = git(target, ['for-each-ref', '--format=%(refname:short)', `refs/heads/${STATE_BRANCH_PREFIX}`]);
     const exact = output ? output.split('\n').filter(Boolean) : [];
 
     // Also find squad-state/* (subsquad branches)
-    const subOutput = execFileSync('git', ['for-each-ref', '--format=%(refname:short)', `refs/heads/${STATE_BRANCH_PREFIX}/`], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
+    const subOutput = git(target, ['for-each-ref', '--format=%(refname:short)', `refs/heads/${STATE_BRANCH_PREFIX}/`]);
     const subs = subOutput ? subOutput.split('\n').filter(Boolean) : [];
 
     return [...exact, ...subs];
@@ -95,22 +91,18 @@ function discoverStateBranches(cwd: string): string[] {
 /**
  * Resolve the default remote for the current branch (or fallback to 'origin').
  */
-function resolveRemote(cwd: string): string {
+function resolveRemote(target: RepoGitTarget): string {
   try {
-    const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
-    const remote = execFileSync('git', ['config', `branch.${branch}.remote`], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
-    }).trim();
+    const branch = git(target, ['symbolic-ref', '--short', 'HEAD']);
+    const remote = git(target, ['config', `branch.${branch}.remote`]);
     return remote || 'origin';
   } catch {
     return 'origin';
   }
 }
 
-function git(cwd: string, args: string[]): string {
-  return execFileSync('git', args, { cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+function git(target: RepoGitTarget, args: string[]): string {
+  return execFileSync('git', args, { cwd: target.cwd, env: repoGitEnv(target), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 }
 
 /** The last line git printed about a failure. */
@@ -120,17 +112,17 @@ function gitErrorDetail(err: unknown): string {
   return text.trim().split(/\r?\n/).filter(Boolean).pop() ?? 'unknown error';
 }
 
-function refSha(cwd: string, ref: string): string | null {
+function refSha(target: RepoGitTarget, ref: string): string | null {
   try {
-    return git(cwd, ['rev-parse', '--verify', '--quiet', ref]) || null;
+    return git(target, ['rev-parse', '--verify', '--quiet', ref]) || null;
   } catch {
     return null;
   }
 }
 
-function isAncestor(cwd: string, ancestor: string, descendant: string): boolean {
+function isAncestor(target: RepoGitTarget, ancestor: string, descendant: string): boolean {
   try {
-    git(cwd, ['merge-base', '--is-ancestor', ancestor, descendant]);
+    git(target, ['merge-base', '--is-ancestor', ancestor, descendant]);
     return true;
   } catch {
     return false;
@@ -142,18 +134,18 @@ function isAncestor(cwd: string, ancestor: string, descendant: string): boolean 
  * it, or leave it alone and say so. Each update names the value it expects to replace, so a write
  * made meanwhile is kept too.
  */
-function advanceLocalRef(cwd: string, label: string, localRef: string, incoming: string, quiet: boolean): void {
-  const local = refSha(cwd, localRef);
+function advanceLocalRef(target: RepoGitTarget, label: string, localRef: string, incoming: string, quiet: boolean): void {
+  const local = refSha(target, localRef);
   if (local === incoming) return;
-  if (local !== null && !isAncestor(cwd, local, incoming)) {
-    if (quiet || isAncestor(cwd, incoming, local)) return; // ahead: the next push publishes it
-    console.log(git(cwd, ['rev-parse', '--is-shallow-repository']) === 'true'
+  if (local !== null && !isAncestor(target, local, incoming)) {
+    if (quiet || isAncestor(target, incoming, local)) return; // ahead: the next push publishes it
+    console.log(git(target, ['rev-parse', '--is-shallow-repository']) === 'true'
       ? `  ⚠ ${label}: can't compare with the remote in a shallow clone; run 'git fetch --unshallow' there first. Kept the local one.`
       : `  ⚠ ${label}: diverged from remote (manual merge needed). Kept the local one.`);
     return;
   }
   try {
-    git(cwd, ['update-ref', localRef, incoming, local ?? '']);
+    git(target, ['update-ref', localRef, incoming, local ?? '']);
     if (!quiet) console.log(`  ✓ ${label}: ${local === null ? 'created from remote' : 'fast-forwarded'}`);
   } catch (err) {
     if (!quiet) console.log(`  ⚠ ${label}: not updated (${gitErrorDetail(err)})`);
@@ -166,50 +158,50 @@ function advanceLocalRef(cwd: string, label: string, localRef: string, incoming:
  * and an unreachable remote isn't mistaken for an empty one. A linked team's sync fails on an
  * unreachable remote, since resolution errors tell the user to run it.
  */
-function syncPull(cwd: string, remote: string, backend: string | null, quiet: boolean, linked: boolean): void {
+function syncPull(target: RepoGitTarget, remote: string, backend: string | null, quiet: boolean): void {
   const holding = `refs/squad-fetch/sync-${process.pid}-${randomUUID()}/`;
   let branches: string[];
   let notes: string[];
   try {
     const patterns = [`refs/heads/${STATE_BRANCH_PREFIX}`, `refs/heads/${STATE_BRANCH_PREFIX}/*`];
     if (backend === 'two-layer') patterns.push('refs/notes/squad*');
-    const published = git(cwd, ['ls-remote', remote, ...patterns])
+    const published = git(target, ['ls-remote', remote, ...patterns])
       .split(/\r?\n/).map((line) => line.split('\t')[1]?.trim()).filter((ref): ref is string => Boolean(ref));
     branches = published.filter((ref) => ref.startsWith('refs/heads/')).map((ref) => ref.slice('refs/heads/'.length));
     notes = published.filter((ref) => ref.startsWith('refs/notes/')).map((ref) => ref.slice('refs/notes/'.length));
     if (branches.length > 0) {
-      git(cwd, ['fetch', '--quiet', remote, ...branches.map((b) => `+refs/heads/${b}:refs/remotes/${remote}/${b}`)]);
+      git(target, ['fetch', '--quiet', remote, ...branches.map((b) => `+refs/heads/${b}:refs/remotes/${remote}/${b}`)]);
     }
   } catch (err) {
     const message = `could not fetch Squad state from '${remote}': ${gitErrorDetail(err)}`;
-    if (linked) throw new Error(`squad sync: ${message}`);
+    if (target.linked) throw new Error(`squad sync: ${message}`);
     if (!quiet) console.log(`  ⚠ ${message}`);
     return;
   }
 
   if (branches.length === 0 && !quiet) console.log('  No remote squad-state refs found (first push will create them).');
   for (const branch of branches) {
-    const incoming = refSha(cwd, `refs/remotes/${remote}/${branch}`);
-    if (incoming) advanceLocalRef(cwd, branch, `refs/heads/${branch}`, incoming, quiet);
+    const incoming = refSha(target, `refs/remotes/${remote}/${branch}`);
+    if (incoming) advanceLocalRef(target, branch, `refs/heads/${branch}`, incoming, quiet);
   }
 
   if (notes.length === 0) return;
   // Git doesn't require a fast-forward under refs/notes/, so fetching there directly would replace
   // local notes that were never pushed. Fetch them aside and compare first.
   try {
-    git(cwd, ['fetch', '--quiet', '--no-tags', remote, ...notes.map((n) => `+refs/notes/${n}:${holding}${n}`)]);
+    git(target, ['fetch', '--quiet', '--no-tags', remote, ...notes.map((n) => `+refs/notes/${n}:${holding}${n}`)]);
     for (const note of notes) {
-      const incoming = refSha(cwd, `${holding}${note}`);
-      if (incoming) advanceLocalRef(cwd, `notes ${note}`, `refs/notes/${note}`, incoming, quiet);
+      const incoming = refSha(target, `${holding}${note}`);
+      if (incoming) advanceLocalRef(target, `notes ${note}`, `refs/notes/${note}`, incoming, quiet);
     }
   } catch (err) {
     const message = `could not fetch Squad notes from '${remote}': ${gitErrorDetail(err)}`;
-    if (linked) throw new Error(`squad sync: ${message}`);
+    if (target.linked) throw new Error(`squad sync: ${message}`);
     if (!quiet) console.log(`  ⚠ ${message}`);
   } finally {
     for (const note of notes) {
       try {
-        git(cwd, ['update-ref', '-d', `${holding}${note}`]);
+        git(target, ['update-ref', '-d', `${holding}${note}`]);
       } catch {
         // Best-effort cleanup; nothing reads the holding refs again.
       }
@@ -217,14 +209,12 @@ function syncPull(cwd: string, remote: string, backend: string | null, quiet: bo
   }
 }
 
-function pushStateBranches(cwd: string, remote: string, branches: string[], quiet: boolean): void {
+function pushStateBranches(target: RepoGitTarget, remote: string, branches: string[], quiet: boolean): void {
   // Build refspecs for all state branches
   const refspecs = branches.map(b => `refs/heads/${b}:refs/heads/${b}`);
 
   try {
-    execFileSync('git', ['push', '--no-verify', remote, ...refspecs], {
-      cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    git(target, ['push', '--no-verify', remote, ...refspecs]);
     if (!quiet) console.log(`  ✓ pushed: ${branches.join(', ')}`);
   } catch (err: unknown) {
     const msg = err instanceof Error ? (err as any).stderr || err.message : String(err);
@@ -239,21 +229,19 @@ function pushStateBranches(cwd: string, remote: string, branches: string[], quie
 /**
  * Push: push local state branches, and for two-layer the notes, to remote.
  */
-function syncPush(cwd: string, remote: string, backend: string | null, quiet: boolean): void {
-  const branches = discoverStateBranches(cwd);
+function syncPush(target: RepoGitTarget, remote: string, backend: string | null, quiet: boolean): void {
+  const branches = discoverStateBranches(target);
   // No early return: a two-layer clone can hold notes without a state branch.
   if (branches.length === 0) {
     if (!quiet) console.log('  No local squad-state branches to push.');
   } else {
-    pushStateBranches(cwd, remote, branches, quiet);
+    pushStateBranches(target, remote, branches, quiet);
   }
 
   // For two-layer: also push notes
   if (backend === 'two-layer') {
     try {
-      execFileSync('git', ['push', '--no-verify', remote, 'refs/notes/squad*:refs/notes/squad*'], {
-        cwd, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      git(target, ['push', '--no-verify', remote, 'refs/notes/squad*:refs/notes/squad*']);
       if (!quiet) console.log('  ✓ notes pushed');
     } catch (err: unknown) {
       const msg = err instanceof Error ? String((err as { stderr?: unknown }).stderr || err.message) : String(err);
@@ -295,8 +283,9 @@ export async function runSync(options: SyncOptions): Promise<void> {
     }
 
     const repoRoot = stateRepoRoot(cwd, projectRoot, linked);
+    const target = { cwd: repoRoot, linked };
     // For a linked team, the same remote that adoption reads published state from.
-    const remote = options.remote || (linked ? stateSyncRemote(repoRoot) : resolveRemote(repoRoot));
+    const remote = options.remote || (linked ? stateSyncRemote(repoRoot, linked) : resolveRemote(target));
     if (!remote) {
       if (!quiet) console.log(`squad sync: the team repo ${repoRoot} has no remote; nothing to sync.`);
       return;
@@ -305,10 +294,10 @@ export async function runSync(options: SyncOptions): Promise<void> {
     if (!quiet) console.log(`squad sync: ${options.direction} (remote: ${remote}, backend: ${backend || 'orphan'}${where})`);
 
     if (options.direction === 'pull' || options.direction === 'both') {
-      syncPull(repoRoot, remote, backend, quiet, linked);
+      syncPull(target, remote, backend, quiet);
     }
     if (options.direction === 'push' || options.direction === 'both') {
-      syncPush(repoRoot, remote, backend, quiet);
+      syncPush(target, remote, backend, quiet);
     }
   } finally {
     delete process.env[SQUAD_SYNC_ENV];

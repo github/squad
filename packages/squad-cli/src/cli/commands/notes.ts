@@ -20,7 +20,7 @@
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
 import { TwoLayerBackend, type PromoteNotesResult } from '@bradygaster/squad-sdk';
-import { resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
+import { repoGitEnv, resolveSquadPaths } from '@bradygaster/squad-sdk/resolution';
 import { BOLD, RESET, DIM, GREEN, YELLOW, RED } from '../core/output.js';
 import { resolveStateTarget } from '../core/state-target.js';
 import { fatal, fatalNoSquad } from '../core/errors.js';
@@ -66,12 +66,12 @@ function printPromoteHelp(): void {
  * Enumerate squad notes refs (`refs/notes/squad/*`) present in the repo.
  * Returns short names (e.g. `squad/picard`, not `refs/notes/squad/picard`).
  */
-function listSquadNotesRefs(repoRoot: string): string[] {
+function listSquadNotesRefs(repoRoot: string, linked: boolean): string[] {
   try {
     const out = execFileSync(
       'git',
       ['for-each-ref', '--format=%(refname)', 'refs/notes/squad/'],
-      { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env: repoGitEnv({ cwd: repoRoot, linked }), encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
     return out
       .split('\n')
@@ -88,14 +88,15 @@ function listSquadNotesRefs(repoRoot: string): string[] {
  * Best-effort dry-run preview: list notes on a ref with their flag classification.
  * Reuses the same parsing logic as TwoLayerBackend.promoteNotes but without writing.
  */
-function dryRunRef(repoRoot: string, ref: string): PromoteNotesResult {
+function dryRunRef(repoRoot: string, ref: string, linked: boolean): PromoteNotesResult {
+  const env = repoGitEnv({ cwd: repoRoot, linked });
   const result: PromoteNotesResult = { promoted: [], archived: [], skipped: 0 };
   let listing: string;
   try {
     listing = execFileSync(
       'git',
       ['notes', `--ref=${ref}`, 'list'],
-      { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+      { cwd: repoRoot, env, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
     );
   } catch {
     return result;
@@ -104,7 +105,7 @@ function dryRunRef(repoRoot: string, ref: string): PromoteNotesResult {
   let reachable: Set<string>;
   try {
     const raw = execFileSync('git', ['rev-list', 'HEAD'], {
-      cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: repoRoot, env, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'],
     });
     reachable = new Set(raw.split('\n').map((s) => s.trim()).filter(Boolean));
   } catch {
@@ -122,7 +123,7 @@ function dryRunRef(repoRoot: string, ref: string): PromoteNotesResult {
     try {
       raw = execFileSync(
         'git', ['notes', `--ref=${ref}`, 'show', commitSha],
-        { cwd: repoRoot, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
+        { cwd: repoRoot, env, encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe'] },
       );
     } catch { continue; }
 
@@ -157,7 +158,7 @@ export async function runNotesPromote(cwd: string, args: string[]): Promise<numb
   const squadDir = paths.projectDir;
   // A linked team on a git backend keeps its state and notes in the team repo (#2320): scan and
   // promote there, with the backend bound to it. A dry run writes nothing, so it adopts nothing.
-  const { backend, repoRoot } = resolveStateTarget(squadDir, path.resolve(squadDir, '..'), { adoptPublishedState: !opts.dryRun });
+  const { backend, repoRoot, linked } = resolveStateTarget(squadDir, path.resolve(squadDir, '..'), { adoptPublishedState: !opts.dryRun });
   if (!(backend instanceof TwoLayerBackend)) {
     console.log(`${YELLOW}⚠ stateBackend is '${backend.name}', not 'two-layer'. Nothing to promote.${RESET}`);
     console.log(`${DIM}  Run 'squad upgrade --state-backend two-layer' to enable note promotion.${RESET}`);
@@ -169,7 +170,7 @@ export async function runNotesPromote(cwd: string, args: string[]): Promise<numb
   if (opts.ref) {
     refs = [opts.ref];
   } else {
-    refs = listSquadNotesRefs(repoRoot);
+    refs = listSquadNotesRefs(repoRoot, linked);
     if (refs.length === 0) {
       console.log(`${DIM}No squad notes refs found (refs/notes/squad/*). Nothing to do.${RESET}`);
       return 0;
@@ -184,7 +185,7 @@ export async function runNotesPromote(cwd: string, args: string[]): Promise<numb
 
   for (const ref of refs) {
     try {
-      const res = opts.dryRun ? dryRunRef(repoRoot, ref) : backend.promoteNotes(ref);
+      const res = opts.dryRun ? dryRunRef(repoRoot, ref, linked) : backend.promoteNotes(ref);
       rows.push({ ref, promoted: res.promoted.length, archived: res.archived.length, skipped: res.skipped });
     } catch (err: unknown) {
       anyError = true;
