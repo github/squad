@@ -406,6 +406,40 @@ describe('unreadable git-notes state fails closed (#1211)', () => {
     expect(backend.notes.read('decisions/a.md')).toBe('A');
   }, 120_000);
 
+  it('the two-layer rebuild leaves out and lists a file that is not UTF-8 text, and keeps a BOM', () => {
+    const backend = new TwoLayerBackend(repo);
+    backend.write('decisions/a.md', '\uFEFFA é');
+    const env = { ...process.env, GIT_INDEX_FILE: join(repo, '.git', 'repair-test-index') };
+    const g = (args: string[], input?: Buffer) => execFileSync('git', args, { cwd: repo, env, input, encoding: 'utf8' }).trim();
+    const blob = g(['hash-object', '-w', '--stdin'], Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0x00]));
+    g(['read-tree', 'refs/heads/squad-state']);
+    g(['update-index', '--add', '--cacheinfo', `100644,${blob},assets/logo.png`]);
+    g(['update-ref', 'refs/heads/squad-state', g(['commit-tree', g(['write-tree']), '-p', 'refs/heads/squad-state', '-m', 'binary'])]);
+    corrupt('not json');
+
+    const res = runGuide(repairScript());
+    expect(res.status, res.out).toBe(0);
+    expect(res.out).toContain('left out "assets/logo.png": not UTF-8 text (still on squad-state)');
+    expect(backend.notes.read('assets/logo.png')).toBeUndefined();
+    expect(backend.notes.read('decisions/a.md')).toBe('\uFEFFA é');
+    expect(git('rev-parse', 'refs/heads/squad-state:assets/logo.png')).toBe(blob);
+  }, 120_000);
+
+  it('asks git about the mirrored branch only to build an error', () => {
+    const trace = join(repo, '.git', 'trace-hint');
+    const backend = new TwoLayerBackend(repo);
+    backend.write('a.md', 'A');
+    const asked = (run: () => void) => {
+      rmSync(trace, { force: true });
+      vi.stubEnv('GIT_TRACE', trace);
+      try { run(); } finally { vi.unstubAllEnvs(); }
+      return readFileSync(trace, 'utf8').split('\n').filter((l) => /rev-parse --verify refs\/heads\/squad-state/.test(l)).length;
+    };
+    expect(asked(() => backend.notes.read('a.md'))).toBe(0);
+    corrupt('not json');
+    expect(asked(() => expect(() => backend.notes.read('a.md')).toThrow(/only mirrors the 'squad-state' branch/))).toBe(1);
+  });
+
   it('the two-layer rebuild stops when refs/notes/squad also has notes on other commits', () => {
     const backend = new TwoLayerBackend(repo);
     backend.write('decisions/a.md', 'A');

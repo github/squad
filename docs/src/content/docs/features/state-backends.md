@@ -185,7 +185,12 @@ try {
   const state = Object.create(null);
   let ever = new Set();
   if (branch) {
-    for (const f of git("ls-tree", "-r", "-z", "--full-tree", "--name-only", branch).split("\0").filter(Boolean)) state[f] = git("show", `${branch}:${f}`);
+    for (const f of git("ls-tree", "-r", "-z", "--full-tree", "--name-only", branch).split("\0").filter(Boolean)) {
+      // The note is JSON text: a file that is not UTF-8 cannot be copied into it unchanged.
+      const bytes = execFileSync("git", ["cat-file", "blob", `${branch}:${f}`], { cwd: top, maxBuffer: 1 << 30, stdio: ["pipe", "pipe", "pipe"] });
+      try { state[f] = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); }
+      catch { console.error(`left out ${safe(f)}: not UTF-8 text (still on squad-state)`); }
+    }
     ever = new Set(git("log", "-m", "--root", "--no-renames", "-z", "--format=", "--name-only", branch).split(/[\0\n]/));
   }
   // Keys that Squad accepts (no empty, . or .. path segment, no control characters).
@@ -213,7 +218,7 @@ try {
 
 What it does:
 
-- **With a `squad-state` branch**, that branch holds the full state and the note is only its mirror, so the note is rebuilt from the branch, one entry per file. Keys deleted there stay deleted. A key that the notes have and the branch never had, such as an entry left from the old `git-notes` backend, is kept and listed, so you can import it.
+- **With a `squad-state` branch**, that branch holds the full state and the note is only its mirror, so the note is rebuilt from the branch, one entry per file. Keys deleted there stay deleted. A key that the notes have and the branch never had, such as an entry left from the old `git-notes` backend, is kept and listed, so you can import it. A file on the branch that isn't UTF-8 text is left out of the note and listed: it stays on the branch, which is where Squad reads it.
 - **Without the branch**, the note is rebuilt from its own history. The newest readable version isn't always complete: before Squad refused to write over damaged notes, the next write saved only its own key. So the script goes through every version. A key counts as deleted only if it disappears between two readable versions in a row; across a damaged one, it's kept.
 - The old ref is backed up under `refs/squad-backup/`, outside `refs/notes/`, which `squad sync` fetches and pushes. The backup and the repair are one Git transaction that fails if the notes or `squad-state` changed meanwhile. If anything goes wrong, it exits with an error and changes nothing. It writes no files in your checkout.
 - It stops if `refs/notes/squad` also holds notes on other commits, since Squad's next write keeps only the note on the root commit: recover those by hand first.
@@ -303,6 +308,8 @@ Any failure, mismatch, bare repository, or unresolvable path fails closed with
 | `StateBackendUncertaintyError` | Outcome **unknown** (write failed after exclusive open, CAS retries exhausted, or two-layer disagreement). | Do NOT assume success. Inspect before retrying. |
 
 Neither error is success-shaped. A conflict or uncertainty always surfaces as a thrown error, never as a return value.
+
+With `two-layer`, the value is stored on `squad-state` first and copied to the notes second. While the notes copy is unreadable, every create therefore throws `StateBackendUncertaintyError` although its value was stored, and trying again reports `StateKeyConflictError` on your own key. Read the key to see whether the value is yours, and [repair the notes](#git-notes) to end it. Ordinary writes only warn in that case.
 
 ### SDK Usage
 
