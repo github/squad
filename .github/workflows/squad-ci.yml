@@ -69,7 +69,19 @@ jobs:
           node-version: '22.23.4'
           cache: 'npm'
       # Docs-only pull requests skip the `test` job, so the docs site location guard runs here
-      # as well. The suite uses Node built-ins only, so it needs no npm install.
+      # as well. The suite also checks the generated sitemap, so the docs are built first.
+      - name: Install docs dependencies
+        run: |
+          success=false
+          for i in 1 2 3; do
+            if npm ci; then success=true; break; fi
+            echo "Retry $i/3 — npm ci failed, retrying in 5s..."; sleep 5
+          done
+          [ "$success" = true ] || { echo "::error::npm ci failed after 3 attempts"; exit 1; }
+        working-directory: docs
+      - name: Build docs site
+        run: npm run build
+        working-directory: docs
       - name: Docs feature and site location tests
         run: node --test docs/tests/astro-features.test.mjs
       - name: Install docs tools

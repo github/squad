@@ -20,6 +20,8 @@ import {
 const DOCS_ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = path.join(DOCS_ROOT, 'src');
 const DIST = path.join(DOCS_ROOT, 'dist');
+// GitHub Actions sets CI=true. CI builds the docs first, so a missing build fails there.
+const SKIP_WITHOUT_BUILD = !process.env.CI && !fs.existsSync(DIST) && 'docs/dist not found, run npm run build in docs/ first';
 
 // 1. sitemap
 describe('sitemap integration', () => {
@@ -32,8 +34,7 @@ describe('sitemap integration', () => {
     assert.ok(config.includes('@astrojs/sitemap'), 'config should import @astrojs/sitemap');
     assert.ok(config.includes('sitemap()') || config.includes('sitemap({'), 'config should register sitemap');
   });
-  it('sitemap-index.xml exists in dist after build', () => {
-    if (!fs.existsSync(DIST)) { console.log('  SKIP: dist/ not found'); return; }
+  it('sitemap-index.xml exists in dist after build', { skip: SKIP_WITHOUT_BUILD }, () => {
     assert.ok(fs.existsSync(path.join(DIST, 'sitemap-index.xml')) || fs.existsSync(path.join(DIST, 'sitemap.xml')), 'sitemap should exist in dist/');
   });
 });

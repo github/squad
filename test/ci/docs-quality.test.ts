@@ -15,7 +15,7 @@ import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-type Step = { name?: string; uses?: string; run?: string };
+type Step = { name?: string; uses?: string; run?: string; 'working-directory'?: string };
 type Job = { if?: string; steps?: Step[] };
 type Workflow = { jobs: Record<string, Job> };
 
@@ -42,6 +42,15 @@ describe('docs-quality runs the docs site location guard', () => {
     const commands = (docsQuality?.steps ?? []).map((step) => step.run?.trim() ?? `uses: ${step.uses}`);
 
     expect(commands, `docs-quality steps in .github/workflows/squad-ci.yml:\n${commands.join('\n')}`).toContain(GUARD_COMMAND);
+  });
+
+  it('builds the docs before the suite checks the generated sitemap', () => {
+    const steps = docsQuality?.steps ?? [];
+    const build = steps.findIndex((step) => step.run?.trim() === 'npm run build' && step['working-directory'] === 'docs');
+    const suite = steps.findIndex((step) => step.run?.trim() === GUARD_COMMAND);
+
+    expect(build).toBeGreaterThanOrEqual(0);
+    expect(suite).toBeGreaterThan(build);
   });
 
   it(`${GUARD_SUITE} imports the guard from scripts/docs-site-location.mjs`, () => {

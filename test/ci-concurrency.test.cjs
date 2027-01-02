@@ -43,7 +43,7 @@ const PR_TRIGGERED_WORKFLOWS = [
 
 function readWorkflow(filename) {
   const filePath = path.join(WORKFLOWS_DIR, filename);
-  if (!fs.existsSync(filePath)) return null;
+  assert.ok(fs.existsSync(filePath), `Required workflow is missing: .github/workflows/${filename}`);
   return fs.readFileSync(filePath, 'utf8');
 }
 
@@ -51,7 +51,6 @@ describe('CI Hardening A1: Concurrency controls on workflows', () => {
   for (const workflow of CONCURRENCY_REQUIRED_WORKFLOWS) {
     it(`${workflow} has a concurrency block`, () => {
       const content = readWorkflow(workflow);
-      if (!content) return;
       assert.ok(
         /^concurrency:/m.test(content),
         `${workflow} must have a top-level concurrency: block`
@@ -60,7 +59,6 @@ describe('CI Hardening A1: Concurrency controls on workflows', () => {
 
     it(`${workflow} uses workflow+ref concurrency group`, () => {
       const content = readWorkflow(workflow);
-      if (!content) return;
       assert.ok(
         content.includes("github.workflow") && (content.includes("github.event.issue.number") || content.includes("github.ref")),
         `${workflow} concurrency group must use github.workflow and a unique identifier (issue number or ref)`
@@ -69,7 +67,6 @@ describe('CI Hardening A1: Concurrency controls on workflows', () => {
 
     it(`${workflow} has cancel-in-progress: true`, () => {
       const content = readWorkflow(workflow);
-      if (!content) return;
       assert.ok(
         /cancel-in-progress:\s*true/m.test(content),
         `${workflow} must have cancel-in-progress: true`
@@ -81,7 +78,6 @@ describe('CI Hardening A1: Concurrency controls on workflows', () => {
     for (const workflow of ISSUE_TRIGGERED_WORKFLOWS) {
       it(`${workflow} uses github.event.issue.number`, () => {
         const content = readWorkflow(workflow);
-        if (!content) return;
         assert.ok(
           content.includes("github.event.issue.number"),
           `${workflow} must use github.event.issue.number for issue-specific concurrency`
@@ -94,7 +90,6 @@ describe('CI Hardening A1: Concurrency controls on workflows', () => {
     for (const workflow of PR_TRIGGERED_WORKFLOWS) {
       it(`${workflow} does not use github.event.issue.number`, () => {
         const content = readWorkflow(workflow);
-        if (!content) return;
         assert.ok(
           !content.includes("github.event.issue.number"),
           `${workflow} must NOT use github.event.issue.number (PR refs are already unique)`
