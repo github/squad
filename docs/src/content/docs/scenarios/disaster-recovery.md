@@ -96,7 +96,7 @@ Sonny reads the code, fixes the issue, commits.
 ```
 
 ```
-📋 Scribe — logged decision override
+📋 Scribe — merged decision override
 
 ### 2025-07-15: Using GraphQL instead of REST
 **By:** You (overriding Neo's recommendation)
@@ -116,25 +116,23 @@ Agents now read the new decision and build accordingly.
 
 **What happened:** Agents learned incorrect information during a session. Now they're making mistakes.
 
-**Solution:** Have the Scribe archive old learnings and start fresh.
+**Solution:** Ask the coordinator to move that session's entries out of the agents' histories.
 
 ```
-> Scribe, archive agent histories from the last session. We made
-> mistakes and I don't want agents repeating them.
+> Move yesterday's entries in every agent's history to that agent's
+> history-archive.md. We made mistakes and I don't want them repeated.
 ```
 
 ```
-📋 Scribe — archiving recent session histories
-
-Moved to .ai-team/history-archive/:
-  - Neo's session from 2025-07-14
-  - Morpheus's session from 2025-07-14
-  - Trinity's session from 2025-07-14
+Moved to each agent's history-archive.md:
+  - Neo's entries from 2025-07-14
+  - Morpheus's entries from 2025-07-14
+  - Trinity's entries from 2025-07-14
 
 Agents now only have context from earlier sessions.
 ```
 
-Agents **forget** the bad session. They still have their long-term skills and decisions.
+Agents don't load `history-archive.md`, so they **forget** the bad session. They still have their long-term skills and decisions.
 
 **Prevention:** End sessions if agents are going in the wrong direction. Don't let them accumulate bad context.
 
@@ -201,7 +199,7 @@ npm install -g @bradygaster/squad-cli@0.1.5
 If the agent doesn't stop:
 
 ```
-> Scribe, pause Tank's work. I need to fix the test environment first.
+> Pause Tank's work. I need to fix the test environment first.
 ```
 
 Or just close the Copilot session (Ctrl+C) and start a new one.
@@ -237,13 +235,11 @@ git commit -m "Remove outdated auth rate limiting skill"
 **Solution:** Archive old decisions.
 
 ```
-> Scribe, archive decisions older than 3 months. Move them to
+> Archive decisions older than 3 months. Move them to
 > .ai-team/decisions-archive.md.
 ```
 
 ```
-📋 Scribe — archiving old decisions
-
 Moved 87 decisions older than 2025-04-01 to decisions-archive.md.
 decisions.md now contains only recent decisions.
 ```

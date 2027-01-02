@@ -162,7 +162,6 @@ Assign several issues at once:
 ```
 🔧 Dallas  — picking up #12 (Add ingredient search)
 ⚛️ Ripley  — picking up #18 (Add user profile page)
-📋 Scribe  — logging session
 ```
 
 Each agent creates its own branch and works independently. Both PRs open when agents finish.

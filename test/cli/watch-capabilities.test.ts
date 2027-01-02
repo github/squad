@@ -750,9 +750,9 @@ describe('Watch Capabilities', () => {
       });
 
       it('triggers merge when inbox has >5 files', async () => {
-        mockStorage.listSync.mockReturnValue([
+        mockStorage.listSync.mockReturnValueOnce([
           'a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md',
-        ]);
+        ]); // then empty: all merged
         const cap = new DecisionHygieneCapability();
         const result = await cap.execute(makeContext());
         expect(result.success).toBe(true);
@@ -808,7 +808,7 @@ describe('Watch Capabilities', () => {
         const seenDirs: string[] = [];
         mockStorage.listSync.mockImplementation((dir: string) => {
           seenDirs.push(dir);
-          return ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md'];
+          return seenDirs.length > 1 ? [] : ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md'];
         });
         const cap = new DecisionHygieneCapability();
         const ctx = makeContext({ teamRoot: '/local/repo', stateRoot: '/external/state' });

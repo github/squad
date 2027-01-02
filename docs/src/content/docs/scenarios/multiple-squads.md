@@ -149,7 +149,7 @@ When you give your first task, reference the knowledge you brought in:
 ```
 
 ```
-📋 Scribe — logged cross-project context
+📌 Captured. Cross-project context added to decisions.md.
 ```
 
 Agents now know they have hybrid knowledge.

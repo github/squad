@@ -9,7 +9,7 @@ description: Three-tier agent memory model that cuts spawn context cost by 20-55
 
 **Solution:** A three-tier memory model that loads only what each task actually requires, achieving 20–55% context reduction per spawn.
 
-Tiered Memory ships as a built-in skill at `.copilot/skills/tiered-memory/SKILL.md` and pairs with Scribe's existing 15KB-summarization rule (see [Memory & Knowledge](/squad/docs/concepts/memory-and-knowledge/)) to give large, long-running squads predictable context budgets.
+Tiered Memory ships as a built-in skill at `.copilot/skills/tiered-memory/SKILL.md` and is meant to give large, long-running squads predictable context budgets.
 
 ---
 
@@ -20,7 +20,7 @@ Tiered Memory ships as a built-in skill at `.copilot/skills/tiered-memory/SKILL.
 - **Size target:** ~2–4KB
 - **Loaded:** Always, on every spawn
 - **Contents:** Current task, active decisions made this session, immediate blockers, last 3–5 actions, who's being talked to
-- **Lifetime:** Current session only — Scribe promotes relevant parts to Cold at session end
+- **Lifetime:** Current session only — relevant parts would be promoted to Cold at session end
 - **Purpose:** Immediate task context with zero latency and zero decision
 
 ### ❄️ Cold — Summarized Cross-Session History
@@ -58,9 +58,9 @@ The bias is to load LESS, not more. Cold and Wiki should be opt-in for each spaw
 
 ---
 
-## How Scribe maintains the tiers
+## How the tiers would be maintained
 
-Scribe's existing maintenance cycle (see [Memory & Knowledge](/squad/docs/concepts/memory-and-knowledge/)) is extended:
+This is the skill's design and isn't implemented yet. Today Scribe only merges accepted decisions, and agent histories are reduced by `squad nap` or when you ask for it (see [Memory & Knowledge](/squad/docs/concepts/memory-and-knowledge/)). In the design, Scribe would run this cycle:
 
 1. **Hot drained at session end** — Scribe scans the session's hot memory, summarizes meaningful entries, appends them to Cold
 2. **Cold aged into Wiki** — entries older than 30 days that contain structured facts (decisions, conventions, contracts) get promoted to Wiki

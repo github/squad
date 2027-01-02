@@ -99,7 +99,6 @@ You can assign multiple issues at once:
 ```
 🔧 Dallas  — picking up #15 (Fix pagination on recipe list)
 ⚛️ Ripley  — picking up #23 (Mobile responsive layout)
-📋 Scribe  — logging session
 ```
 
 Each agent creates its own branch and works independently. If your repo supports worktrees, Squad can work on multiple branches simultaneously.

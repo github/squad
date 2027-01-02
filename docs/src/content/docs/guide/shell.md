@@ -52,7 +52,7 @@ Active Agents: 4/5
   McManus (devrel): working (10s)
   Verbal (backend): working (25s)
   Fenster (tester): idle
-  Kobayashi (scribe): logging
+  Scribe (scribe): idle
 
 Sessions: 5
 Latest decision: "Use React Query for data fetching" (2m ago)
@@ -174,7 +174,6 @@ The coordinator might spawn:
 - McManus (frontend) → building the UI
 - Verbal (backend) → setting up auth endpoints
 - Fenster (tester) → writing test cases
-- Kobayashi (scribe) → logging everything
 
 All at once. All in parallel.
 

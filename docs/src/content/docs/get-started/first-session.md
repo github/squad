@@ -95,9 +95,8 @@ Squad decomposes the work and launches agents simultaneously:
 ⚛️ Ripley  — building RecipeList component
 🔧 Dallas  — creating GET /api/recipes endpoint
 🧪 Lambert — writing test cases from requirements
-📋 Scribe  — logging session
 ```
-All five agents are working at the same time in separate context windows. The tester writes test cases from the requirements *while* the implementation is being built — no waiting.
+All four agents are working at the same time in separate context windows. The tester writes test cases from the requirements *while* the implementation is being built — no waiting.
 
 ---
 ## 5. Results Labeled by Agent
@@ -156,7 +155,6 @@ Squad fans out again:
 🔧 Dallas  — adding search endpoint with ingredient filtering
 ⚛️ Ripley  — building search UI with ingredient input
 🧪 Lambert — writing search test cases
-📋 Scribe  — logging session
 ```
 After completion, check decisions:
 ```

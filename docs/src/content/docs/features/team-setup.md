@@ -97,7 +97,7 @@ For most projects, Squad proposes:
 | **DevRel** | If README exists or docs/ present |
 | **Frontend** | If React/Vue/Svelte/Angular detected |
 | **Backend** | If API routes, database code, or server framework detected |
-| **Scribe** | Always — decision logger |
+| **Scribe** | Always — merges accepted decisions |
 
 ## Upgrade vs. Init
 

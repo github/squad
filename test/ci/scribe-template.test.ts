@@ -55,6 +55,19 @@ describe('Scribe charter — bounded durable-decision contract', () => {
   });
 });
 
+/** Lines that give Scribe a job other than merging accepted decisions (#2322). */
+const retiredInDocs = [
+  /Memory, decisions, session logs/i,
+  /Scribe \/ Logger/i,
+  /\bScribe\b.*\b(?:decision|session) logger\b/i,
+  // A status line: `📋 Scribe — logging session`, with or without `(model)`. `(silent)` is the roster form.
+  /📋\s*Scribe\s+(?:\([^)]*\)\s+)?—\s+(?!\(silent\)|merg)/,
+  /\(scribe\)\W+logging/i,
+  /^> Scribe, (?!merge\b)/,
+  /\bask Scribe\b/i,
+  /\bScribe (?:writes|logs|archives|summarizes|tracks everything)\b/,
+];
+
 describe('Scribe contract — every prompt surface agrees with the charter', () => {
   const read = (relPath: string) => readFileSync(resolve(ROOT, relPath), 'utf-8').replace(/\r\n/g, '\n');
   const promptAfter = (text: string, marker: string) => {
@@ -118,6 +131,38 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
     }
   });
 
+  it('no docs page assigns Scribe a retired duty', () => {
+    // whatsnew.md records what earlier releases did; blog posts are outside this folder.
+    const dir = 'docs/src/content/docs';
+    const pages = (readdirSync(resolve(ROOT, dir), { recursive: true }) as string[])
+      .map((f) => f.replace(/\\/g, '/')).filter((f) => f.endsWith('.md') && f !== 'whatsnew.md');
+    expect(pages.length).toBeGreaterThan(50);
+    const found = pages.flatMap((page) => read(`${dir}/${page}`).split('\n').flatMap((line, i) =>
+      retiredInDocs.some((pattern) => pattern.test(line)) ? [`${page}:${i + 1}: ${line.trim()}`] : []));
+    expect(found).toEqual([]);
+  });
+
+  it('the docs guard catches the old lines and accepts the current ones', () => {
+    for (const line of [
+      '📋  Scribe   — (silent)      Memory, decisions, session logs',
+      '📋 Scribe  — logging session',
+      '📋 Scribe — archiving old decisions',
+      '📋 Scribe (claude-haiku-5.5 · task-auto) — logging session — mechanical task → fast tier',
+      '| Scribe / Logger | Fast | Mechanical file ops |',
+      '| **Scribe** | Always — silent decision logger |',
+      '- Kobayashi (scribe) → logging everything',
+      "> Scribe, show me what's in Neo's history.",
+      'After calling `read_agent`, the Scribe writes:',
+    ]) expect(retiredInDocs.some((pattern) => pattern.test(line)), line).toBe(true);
+    for (const line of [
+      '📋  Scribe   — (silent)      Durable decision merging',
+      '📋 Scribe — merged decision',
+      '📋 Scribe (claude-haiku-5.5 · task-auto) — merging decisions — mechanical task → fast tier',
+      '> Scribe, merge pending decisions',
+      'The Scribe is a silent agent that merges accepted decisions. It does not write session logs or agent histories.',
+    ]) expect(retiredInDocs.some((pattern) => pattern.test(line)), line).toBe(false);
+  });
+
   it('the retired-phrase guard ignores case (#2686)', () => {
     expect(containsRetired('| Scribe / logger / git / release / mechanical file ops |', 'Scribe / Logger')).toBe(true);
     expect(containsRetired('| Scribe | session logger |', 'Session Logger')).toBe(true);
@@ -156,5 +201,8 @@ describe('Scribe contract — every prompt surface agrees with the charter', () 
     const source = read('packages/squad-cli/src/cli/commands/watch/capabilities/decision-hygiene.ts');
     expect(source).toContain('Read .squad/agents/scribe/charter.md');
     expect(source).not.toContain('If you archive anything');
+    // As in the charter: accepted decisions only, and the rest stays in the inbox.
+    expect(source).toContain('Merge the accepted, current decisions');
+    expect(source).toContain('Leave any other inbox file where it is and report it.');
   });
 });

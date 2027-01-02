@@ -302,7 +302,7 @@ Defines the roster. Squad generates this during init, but you can edit it:
 ⚛️  Trinity  — Frontend Dev  React, TypeScript, UI
 🔧  Morpheus — Backend Dev   Node.js, Express, Prisma
 🧪  Tank     — Tester        Jest, integration tests
-📋  Scribe   — (silent)      Memory, decisions, session logs
+📋  Scribe   — (silent)      Durable decision merging
 
 ## Human Team Members
 

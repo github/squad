@@ -58,7 +58,7 @@ Here's your team:
 📦  Clemenza     — Products Dev     Product service, catalog, inventory
 🛒  Tessio       — Orders Dev       Order service, checkout, fulfillment
 🧪  Hagen        — Tester           Tests across all services
-📋  Scribe       — (silent)         Memory, decisions, session logs
+📋  Scribe       — (silent)         Durable decision merging
 
 Look right? I can adjust if you want fewer specialists.
 ```

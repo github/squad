@@ -36,7 +36,7 @@ Here's your team:
 🏗️  Michael  — Lead          Code review, scope, decisions
 🔧  Fredo    — Backend Dev   Python, FastAPI, database work
 🧪  Kay      — Tester        Tests, edge cases, quality
-📋  Scribe   — (silent)      Memory, decisions, session logs
+📋  Scribe   — (silent)      Durable decision merging
 
 Look right?
 ```

@@ -23,7 +23,7 @@ Squad has three layers for what agents know:
 
 Workflow:
 1. During the session, agents invoke `reflect` to capture learnings
-2. At session end, the agent or Scribe reviews captured learnings
+2. At session end, the agent reviews its captured learnings
 3. HIGH-confidence patterns → lead reviews for `decisions.md` promotion
 4. Agent-specific patterns → `{agent}/history.md` append
 
@@ -58,7 +58,7 @@ Workflow:
 
 ## Capture format
 
-Reflect produces structured entries the lead or Scribe can review at session end:
+Reflect produces structured entries the lead can review at session end:
 
 ```markdown
 ## Reflection — 2026-06-11T16:42:00Z

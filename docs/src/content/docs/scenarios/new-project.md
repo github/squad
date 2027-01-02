@@ -81,7 +81,7 @@ Here's your team:
 🔧  Rusty    — Backend Dev   Go, AWS SDK, infrastructure
 ⚛️  Linus    — Frontend Dev  CLI interface, output formatting
 🧪  Basher   — Tester        Tests, edge cases, quality
-📋  Scribe   — (silent)      Memory, decisions, session logs
+📋  Scribe   — (silent)      Durable decision merging
 
 Look right? Say yes, add someone, or change a role.
 (Or just give me a task to start!)
@@ -120,10 +120,9 @@ Squad decomposes the work and launches agents simultaneously:
 🔧 Rusty   — building AWS Cost Explorer client
 ⚛️ Linus   — building Slack notification module
 🧪 Basher  — writing test cases from requirements
-📋 Scribe  — logging session
 ```
 
-All five agents work at the same time in separate context windows.
+All four agents work at the same time in separate context windows.
 
 ---
 

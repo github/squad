@@ -68,7 +68,7 @@ Here's your team:
 ⚛️  Fredo   — Frontend Dev  React, UI components
 🔧  Sonny   — Backend Dev   Django, PostgreSQL, APIs
 🧪  Tom     — Tester        Tests, edge cases
-📋  Scribe  — (silent)      Memory, decisions, session logs
+📋  Scribe  — (silent)      Durable decision merging
 
 Look right?
 ```
@@ -137,9 +137,9 @@ Agents discovered the code structure, but they don't know **why** you made certa
 ```
 
 ```
-📋 Scribe — logged 5 directives
+📌 Captured. 5 directives added to decisions.md.
 
-These conventions are now in decisions.md. All agents will follow them.
+All agents will follow them.
 ```
 
 ---
