@@ -1070,16 +1070,18 @@ export function resolveSquadState(
   // repository happens to contain the team dir. Only the backend moves:
   // repoRoot stays the project's repository, where hooks and agent turns work.
   let stateRepoRoot = repoRoot;
+  let teamOwnsState = false;
   if (paths.mode === 'remote') {
     const { type } = configuredStateBackend(paths.projectDir, cliOverride);
     if (type === 'orphan' || type === 'two-layer') {
       stateRepoRoot = linkedTeamRepoRoot(paths, type);
+      teamOwnsState = true;
       if (options.adoptPublishedState !== false) adoptPublishedState(stateRepoRoot, paths, type);
     }
   }
 
   // Resolve the backend from config + CLI override
-  const backend = resolveStateBackend(paths.projectDir, stateRepoRoot, cliOverride);
+  const backend = resolveStateBackend(paths.projectDir, stateRepoRoot, cliOverride, { fallbackToLocal: !teamOwnsState });
 
   // For local backend, use FSStorageProvider directly (more capable).
   // For git-notes/orphan, bridge via StateBackendStorageAdapter.
