@@ -4,6 +4,66 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.1.0] - 2027-01-01
+
+Squad 2.1 is a maintenance and hardening release on top of 2.0. It adds explicit
+mention routing for configured agents, refuses to overwrite unparseable JSON
+configuration, fixes linked-team state on git backends, and gives Scribe a single
+bounded definition. npm packages remain `@bradygaster/squad-cli` and
+`@bradygaster/squad-sdk`.
+
+### Added
+
+- **Explicit mention routing:** compiled routers and `compileRoutingRules` accept
+  an optional `knownAgents` roster, so the coordinator routes explicit mentions to
+  configured agents even without a work-type rule. Unknown mentions still fall
+  back, and the coordinator is still excluded (`@bradygaster/squad-sdk`: minor).
+
+### Changed
+
+- **Unparseable JSON is never overwritten (#2637):** commands that update
+  `.squad/config.json`, `squad-registry.json`, `upstream.json` or
+  `plugins/marketplaces.json` (for example `squad config model`,
+  `squad economy on`, `squad externalize`, `squad init --state-backend`,
+  `squad init --mode remote`, `squad registry add`, `squad upstream add` and
+  `squad plugin marketplace add`) now exit non-zero, name the invalid file and
+  leave it unchanged. Missing files are still created, and a leading UTF-8 BOM is
+  ignored. `squad init --mode remote` keeps the other settings in an existing
+  config. SDK writers throw `JsonFileParseError`, and `readJsonFileForUpdate` is
+  exported (`@bradygaster/squad-sdk`: minor).
+- **`squad upgrade` installs framework workflows only (#2527):** it no longer adds
+  Squad's own CI and release workflows to projects. It installs the same framework
+  workflows as `squad init` and refreshes other shipped workflows only when the
+  project already has them; deleted workflows stay deleted. The SDK exports
+  `FRAMEWORK_WORKFLOWS`.
+- **One Scribe definition:** every prompt surface now matches the bounded Scribe
+  charter, which merges accepted durable decisions only. Session logs,
+  orchestration logs, history appends and archival are no longer requested from
+  Scribe; use `squad nap` for size hygiene. Customized Scribe charters are kept
+  on upgrade, and inbox entries are deleted only after their merge is verified.
+  `squad roster` gives Scribe the `Decision Merger` role, and `squad upgrade`
+  renames an exact retired `Session Logger` role cell in `team.md` without
+  changing other bytes (`--dry-run` reports it).
+- **Coordinator team-root semantics:** `TEAM_ROOT` always means the directory that
+  contains `.squad/`, and the `teamRoot` rule matches the SDK (relative paths, a
+  repository root or a `.squad/` directory, and `"."` for no linked team).
+  Worktrees fall back to the main checkout before the Mode-Switch Check, which
+  prevents a false Init Mode.
+- **Shipped templates:** the `git-workflow` skill is project-neutral and defers to
+  each repository's contributing guide and base branch (#2628); shipped
+  `routing.md` templates carry the accountable-ownership rules and a repository
+  review fallback when `.squad/governance.md` is absent; init prompts name Fact
+  Checker as an always-included built-in; the unused `casting/Futurama.json` pool
+  is no longer shipped, and `squad upgrade` leaves an existing copy in place
+  (#1972); and `squad-insider-release.yml` pins `actions/checkout` and
+  `actions/setup-node` to full commit SHAs, which `squad upgrade` refreshes in
+  npm projects.
+- **Non-blocking `squad build --watch` (#2537):** rebuilds use async filesystem
+  APIs and atomic temp-file renames, stopping waits for an in-progress write but
+  abandons a pending config load, and Ctrl+C/SIGTERM waits at most 5 seconds past
+  the 3-second grace period for a rebuild write. One-shot `squad build` output is
+  unchanged.
+
 ### Fixed
 
 - Fix Windows launcher resolution for workspace-local Squad and npx shims (`@bradygaster/squad-cli`, `@bradygaster/squad-sdk`: patch).
@@ -11,6 +71,41 @@ All notable changes to this project will be documented in this file.
 - **Casting:** additive casts now accept multiple members that share a role;
   retiring recasts still require the existing stable id for a same-role
   replacement (#2524).
+- **Linked teams on git state backends:** a linked project on the `orphan` or
+  `two-layer` backend can use `squad_state` again. The git backend now runs in
+  the team repository and its storage is rooted at the team's `.squad`.
+  Resolution fails with a clear message when the team root is not exactly its own
+  git repository. Before first use, Squad adopts the team's published
+  `squad-state` branch and notes ref instead of starting divergent history.
+  `squad sync`, `squad notes promote`, `squad doctor` and `squad health` work on
+  the team repository. `squad sync --pull` no longer replaces local notes that were not pushed,
+  and `squad sync --push` reports rejected notes pushes. The resolved context adds
+  `stateRepoRoot`.
+- **Git-notes state corruption (#1211):** `GitNotesBackend` no longer reads an
+  unreadable notes blob as empty and silently drops entries on the next write. It
+  throws the exported `StateBackendCorruptionError` without quoting note content,
+  and the state backends guide documents a transactional repair script. Orphan and
+  notes backends list trees from the repository root, so a squad in a monorepo
+  subfolder no longer sees stored state as empty.
+- **Externalized state:** the `squad_state` MCP bridge, `squad memory` and the MCP
+  backend resolve `stateLocation: "external"` after `squad externalize`.
+- **Backend migration:** migration detects existing `squad-state` entries when the
+  project lives in a repository subdirectory and refuses conflicting records
+  instead of overwriting them.
+- **Decisions parsing:** headings inside fenced code blocks in `decisions.md` are no
+  longer treated as decisions. The parser and archival, including `squad nap`,
+  share a CommonMark-style fence scanner and warn about unclosed fences.
+- **Dashboard startup:** two simultaneous `squad dashboard` starts in one directory
+  no longer both start servers, and waits for unreadable startup locks are bounded
+  with retry guidance.
+- **`squad doctor` on Windows:** the squad_state bridge probe quotes `npx` and other
+  `.cmd` commands the way `cmd.exe` expects.
+- **Windows short paths:** the file storage provider no longer reports "Symlink
+  traversal blocked" when the squad root is reached through an 8.3 short path.
+- **Azure DevOps:** the adapters no longer pass `--project` to
+  `az boards work-item show`/`update` or `az repos pr update`.
+- **Claude member subagents:** descriptions no longer repeat the role when the
+  member name or routed work type matches it (#2528).
 
 ## [2.0.0] - 2026-11-18
 
