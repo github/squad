@@ -143,6 +143,84 @@ describe('lockout store', () => {
     expect(readLockouts(squad()).subjects).toHaveLength(1);
   });
 
+  /** Fail reads of the lockout file only; every other read goes through. */
+  const failLockoutRead = (code: string) => {
+    const real = fs.readFileSync;
+    const target = path.join(fs.realpathSync(squad()), LOCKOUT_FILE);
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (String(file) === target) throw Object.assign(new Error(`${code}: injected`), { code });
+      return (real as (...args: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+  };
+
+  it('reads a missing lockout file as an empty store', () => {
+    expect(readLockouts(squad())).toEqual(emptyLockoutStore());
+  });
+
+  it.each(['{ nope', 'null', '{"version":2,"subjects":[]}'])('rejects malformed lockout data: %s', (raw) => {
+    write(`.squad/${LOCKOUT_FILE}`, raw);
+    expect(() => readLockouts(squad())).toThrow(LockoutError);
+  });
+
+  it.each(['EACCES', 'EIO'])('surfaces %s on read, and an update keeps the file and releases the lock (#2610)', (code) => {
+    updateLockouts(squad(), reject('pr-1', 'dallas'));
+    const file = path.join(squad(), LOCKOUT_FILE);
+    const before = fs.readFileSync(file);
+    failLockoutRead(code);
+    expect(() => readLockouts(squad())).toThrow(new RegExp(`lockouts\\.json.*${code}`));
+    expect(() => updateLockouts(squad(), reject('pr-2', 'lambert'))).toThrow(LockoutError);
+    vi.restoreAllMocks();
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    expect(fs.existsSync(`${file}.lock`)).toBe(false);
+  });
+
+  it('hooks report an unreadable lockout record as unknown, and never block (#2610)', () => {
+    write('.squad/config.json', '{ "claudeHooks": "advisory" }\n');
+    updateLockouts(squad(), reject('pr-1', 'dallas'));
+    failLockoutRead('EACCES');
+    const env = { root, teamAbs: squad(), projectAbs: squad(), version: '9.9.9' };
+    const outputs = [
+      runClaudeHook('SessionStart', { agent_type: 'squad' }, env),
+      runClaudeHook('PreToolUse', { agent_type: 'dallas', cwd: root, tool_input: { file_path: path.join(root, 'a.ts') } }, env),
+      runClaudeHook('PostToolUse', { agent_type: 'squad', tool_input: { subagent_type: 'dallas' } }, env),
+    ];
+    for (const out of outputs) {
+      expect(out?.systemMessage).toMatch(/lockout state is unknown.*EACCES/);
+      expect(JSON.stringify(out?.hookSpecificOutput)).toMatch(/lockout state is unknown/);
+      expect(JSON.stringify(out)).not.toMatch(/permissionDecision|"decision"|"continue"/);
+    }
+  });
+
+  it.each([
+    ['a null record', null],
+    ['paths that are not a list', { paths: 'src' }],
+    ['a path that is not a string', { paths: [1] }],
+    ['no lockedAuthors', { lockedAuthors: undefined }],
+    ['an override that is null', { overrides: [null] }],
+  ])('a record with %s is an error, and no hook throws', (_name, patch) => {
+    write('.squad/config.json', '{ "claudeHooks": "advisory" }\n');
+    updateLockouts(squad(), reject('pr-1', 'dallas'));
+    const [record] = readLockouts(squad()).subjects;
+    write(`.squad/${LOCKOUT_FILE}`, JSON.stringify({ version: 1, subjects: [record, patch && { ...record, ...patch }] }));
+    expect(() => readLockouts(squad())).toThrow(/malformed lockout record at subjects\[1\]/);
+    const env = { root, teamAbs: squad(), projectAbs: squad(), version: '9.9.9' };
+    for (const [event, input] of [
+      ['SessionStart', { agent_type: 'squad' }],
+      ['PreToolUse', { agent_type: 'dallas', cwd: root, tool_input: { file_path: path.join(root, 'a.ts') } }],
+      ['PostToolUse', { agent_type: 'squad', tool_input: { subagent_type: 'dallas' } }],
+    ] as const) {
+      expect(runClaudeHook(event, input, env)?.systemMessage).toMatch(/lockout state is unknown/);
+    }
+  });
+
+  it('hooks do not quote malformed lockout data back into the session', () => {
+    write('.squad/config.json', '{ "claudeHooks": "advisory" }\n');
+    write(`.squad/${LOCKOUT_FILE}`, 'INJECTED text');
+    const out = runClaudeHook('SessionStart', { agent_type: 'squad' }, { root, teamAbs: squad(), projectAbs: squad(), version: '9.9.9' });
+    expect(out?.systemMessage).toMatch(/not valid JSON/);
+    expect(JSON.stringify(out)).not.toContain('INJECTED');
+  });
+
   it('`squad lockout status --json` lists every record instead of filtering on "--json"', async () => {
     execFileSync('git', ['init', '-q'], { cwd: root });
     updateLockouts(squad(), reject('pr-1', 'dallas'));

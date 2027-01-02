@@ -50,8 +50,8 @@ export interface LockoutStore {
 }
 
 export class LockoutError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'LockoutError';
   }
 }
@@ -67,18 +67,45 @@ export function emptyLockoutStore(): LockoutStore {
   return { version: 1, subjects: [] };
 }
 
+/** The fields that lockout decisions read; `paths` and `overrides` may be absent. */
+function isLockoutRecord(value: unknown): boolean {
+  const r = value as Partial<LockoutRecord> | null;
+  const strings = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === 'string');
+  return (
+    typeof r?.subject === 'string' &&
+    typeof r.state === 'string' &&
+    strings(r.lockedAuthors) &&
+    strings(r.paths ?? []) &&
+    Array.isArray(r.overrides ?? []) &&
+    (r.overrides ?? []).every((o) => typeof (o as LockoutOverride | null)?.author === 'string')
+  );
+}
+
+/**
+ * Read the store. Only a missing file is an empty store: any other failure throws, so that an
+ * update never replaces saved lockouts it could not read.
+ */
 export function readLockouts(squadAbs: string): LockoutStore {
   let raw: string;
   try {
     raw = fs.readFileSync(lockoutPath(squadAbs), 'utf8');
   } catch (err) {
     if (err instanceof LockoutError) throw err;
-    return emptyLockoutStore();
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return emptyLockoutStore();
+    throw new LockoutError(`${LOCKOUT_FILE}: cannot read the lockout record (${code ?? 'unknown error'})`, { cause: err });
   }
-  const parsed = JSON.parse(raw) as Partial<LockoutStore>;
-  if (parsed.version !== 1 || !Array.isArray(parsed.subjects)) {
+  let parsed: Partial<LockoutStore> | null;
+  try {
+    parsed = JSON.parse(raw) as Partial<LockoutStore> | null;
+  } catch (err) {
+    throw new LockoutError(`${LOCKOUT_FILE}: not valid JSON`, { cause: err });
+  }
+  if (parsed?.version !== 1 || !Array.isArray(parsed.subjects)) {
     throw new LockoutError(`${LOCKOUT_FILE}: unsupported lockout record (expected version 1)`);
   }
+  const bad = parsed.subjects.findIndex((r) => !isLockoutRecord(r));
+  if (bad !== -1) throw new LockoutError(`${LOCKOUT_FILE}: malformed lockout record at subjects[${bad}]`);
   return { version: 1, subjects: parsed.subjects.map((r) => ({ ...r, paths: r.paths ?? [], overrides: r.overrides ?? [] })) };
 }
 

@@ -238,7 +238,7 @@ Nothing else is allowed: no edits, no other commands, no other MCP servers. `squ
 To turn the hooks on, add `"claudeHooks": "advisory"` to `.squad/config.json` and run `squad upgrade --client claude`. Squad then adds these hooks to `.claude/settings.json`:
 
 - **Session start:** the coordinator starts with the roster, routing, active reviewer lockouts and the CLI version its `squad_state` bridge must match.
-- **Before an edit:** a member who is locked out of a review subject gets a warning when it edits a file that subject covers. You see the warning too.
+- **Before an edit:** a member who is locked out of a review subject gets a warning when it edits a file that subject covers. You see the warning too. If Squad can't read the lockout file, the warning says the lockout state is unknown; run `squad lockout status` to see the error.
 - **After a member finishes:** the coordinator gets a handoff summary and a reminder to record decisions and run the reviewer gate.
 - **When the coordinator stops:** it's reminded to run Scribe if `.squad/decisions/inbox/` has entries, and you're told if Ralph's circuit breaker is open.
 
